@@ -40,7 +40,7 @@ export function setEmailTransportForTests(transport: CustomEmailTransport | null
 }
 
 export function isResendConfigured(): boolean {
-  return Boolean(getEnvConfig().resendApiKey) || Boolean(testTransport);
+  return Boolean((process.env.RESEND_API_KEY || '').trim()) || Boolean(testTransport);
 }
 
 function getResendClient(): Resend | null {

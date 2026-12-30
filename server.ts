@@ -162,7 +162,12 @@ async function startServer() {
   });
 
   app.get('/api/health', (req, res) => {
-    void handleHealthCheck(req, res);
+    void handleHealthCheck(req, res).catch((err) => {
+      console.error('[Health] Error:', err instanceof Error ? err.message : err);
+      if (!res.headersSent) {
+        res.status(500).json({ ok: false, error: { code: 'HEALTH_ERROR', message: 'Health check failed.' } });
+      }
+    });
   });
 
   app.use('/api/v1', (req, res) => {
@@ -171,7 +176,12 @@ async function startServer() {
       .replace(/^\/api\/v1\/?/, '')
       .split('/')
       .filter(Boolean);
-    void handleV1Route(req, res, segments);
+    void handleV1Route(req, res, segments).catch((err) => {
+      console.error('[API v1] Unhandled error:', err instanceof Error ? err.message : err);
+      if (!res.headersSent) {
+        res.status(500).json({ ok: false, error: { code: 'INTERNAL_SERVER_ERROR', message: 'Erro interno.' } });
+      }
+    });
   });
 
   app.use('/oauth', express.json({ limit: '128kb' }));

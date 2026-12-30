@@ -503,8 +503,29 @@ export async function handleHealthCheck(req: ServerRequest, res: ServerResponse)
     res.status(405).json({ ok: false, error: { code: 'METHOD_NOT_ALLOWED', message: 'Use GET.' } });
     return;
   }
-  const dbHealth = await checkDatabaseHealth();
-  const env = getEnvConfig();
+
+  let dbHealth: { configured: boolean; connected: boolean; latencyMs?: number } = {
+    configured: false,
+    connected: false,
+  };
+  try {
+    dbHealth = await checkDatabaseHealth();
+  } catch {
+    dbHealth = { configured: isNeonConfigured(), connected: false };
+  }
+
+  const liveGatewayConfigured = Boolean(
+    (process.env.MOMENU_API_KEY || process.env.PAYMENT_GATEWAY_API_KEY || '').trim(),
+  );
+  const webhookSecretConfigured = Boolean(
+    (
+      process.env.MOMENU_API_KEY_WEBHOOK_SECRET ||
+      process.env.MOMENU_WEBHOOK_SECRET ||
+      process.env.PAYMENT_WEBHOOK_SECRET ||
+      ''
+    ).trim(),
+  );
+
   sendOk(res, {
     service: 'PAGUEI! Core API',
     version: '1.0.0',
@@ -518,8 +539,8 @@ export async function handleHealthCheck(req: ServerRequest, res: ServerResponse)
     },
     providers: {
       sandbox: 'ready',
-      liveGatewayConfigured: Boolean(env.momenuApiKey),
-      webhookSecretConfigured: Boolean(env.momenuWebhookSecret),
+      liveGatewayConfigured,
+      webhookSecretConfigured,
     },
     email: {
       provider: 'resend',
