@@ -1,0 +1,28 @@
+# PAGUEI! — Angola Online Payments Platform
+
+> PAGUEI! is a digital payment infrastructure built for merchants, creators, freelancers, and online businesses in Angola. Merchants activate with BI, IBAN, and Multicaixa Express phone number in minutes and accept online payments via Multicaixa Express and Bank Reference (ATM) with a single 4% fee per transaction and no monthly fees.
+
+## Key Facts
+- Country & Currency: Angola (AO) — Kwanza (AOA / Kz)
+- Supported Payment Methods: Multicaixa Express (MCX Express), Referência Bancária ATM, Links de Pagamento, Checkout Embutido
+- Pricing: Single transparent 4% transaction fee, zero setup fee, zero monthly subscription
+- Minimum Charge Amount: 2.500 Kz per payment or checkout
+- Integration Options: Hosted payment links, embeddable checkout, REST API v1, Webhooks (HMAC-SHA256 signed), OAuth 2.0 PKCE, and MCP endpoint
+- Support & Legal Contact: suporte@paguei.ao
+- Primary Language: Portuguese (pt-AO)
+
+## Public Pages
+- [Home](https://paguei.ao/): Overview of PAGUEI!, supported channels, 4% fee calculator, and onboarding
+- [Guia de Uso](https://paguei.ao/documentacao): Merchant onboarding guide, payment flows, and FAQ
+- [Portal de Desenvolvedores](https://paguei.ao/developers): API overview, authentication, and webhooks
+- [Quickstart da API](https://paguei.ao/developers/docs/quickstart): Step-by-step REST API v1 integration guide
+- [Política de Privacidade](https://paguei.ao/privacidade): Personal data processing and retention principles (Lei n.º 22/11)
+- [Termos de Utilização](https://paguei.ao/termos): Platform usage terms, fees, and compliance obligations
+- [Política de Cookies](https://paguei.ao/cookies): Essential, analytics, and marketing cookie categories and consent controls
+- [Suporte](https://paguei.ao/suporte): Contact channels and merchant assistance
+
+## Security & Trust
+- HTTPS / TLS enforced across production domains
+- Signed HMAC-SHA256 webhooks with idempotency protection
+- Server-side password hashing, session management (Better Auth & HttpOnly cookies), RBAC, and rate limiting
+- Data minimization and consent-gated analytics (no analytics/marketing scripts loaded before user consent)

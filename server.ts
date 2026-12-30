@@ -1,0 +1,303 @@
+import 'dotenv/config';
+import express from 'express';
+import fs from 'node:fs';
+import http from 'node:http';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import {
+  handleDbBootstrap as dbBootstrapHandler,
+  handleDbConfig as dbConfigHandler,
+  handleDbHealth as dbHealthHandler,
+  handleDbInspect as dbInspectHandler,
+  handleDbPurge as dbPurgeHandler,
+} from './api/_lib/dbHandlers.ts';
+import { getStorageMode } from './src/server/storage/store.ts';
+import { ensureNeonSchemaReady } from './src/server/db/autoMigrate.ts';
+import {
+  handlePaymentHealth as paymentHealthHandler,
+  handlePaymentMcx as mcxPaymentHandler,
+  handlePaymentReference as referencePaymentHandler,
+  handlePaymentStatus as paymentStatusHandler,
+} from './api/_lib/paymentHandlers.ts';
+import paymentWebhookHandler from './api/payments/webhook.ts';
+import adminStressTestHandler from './api/admin/stress-test.ts';
+import mcpHandler from './api/mcp.ts';
+import {
+  handleHealthCheck,
+  handleOAuthRoute,
+  handleV1Route,
+} from './src/server/router/v1Router.ts';
+import betterAuthHandler from './api/auth.ts';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const PORT = Number(process.env.PORT || 3000);
+const isProduction = process.env.NODE_ENV === 'production';
+
+async function startServer() {
+  const app = express();
+  const httpServer = http.createServer(app);
+  app.set('trust proxy', 1);
+
+  // Security headers (production enforces strict CSP; dev keeps Vite preamble working)
+  app.use((req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    res.setHeader('X-DNS-Prefetch-Control', 'off');
+    res.setHeader(
+      'Permissions-Policy',
+      'camera=(), microphone=(), geolocation=(), payment=(), usb=(), interest-cohort=()',
+    );
+    res.setHeader('Cross-Origin-Opener-Policy', 'same-origin-allow-popups');
+    if (req.path.startsWith('/api/') || req.path.startsWith('/oauth/')) {
+      res.setHeader('Cache-Control', 'no-store, max-age=0');
+      res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
+      res.setHeader('X-Frame-Options', 'DENY');
+    } else {
+      res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+    }
+    if (isProduction) {
+      res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+      res.setHeader(
+        'Content-Security-Policy',
+        [
+          "default-src 'self'",
+          "base-uri 'self'",
+          "object-src 'none'",
+          "script-src 'self' https://www.googletagmanager.com https://connect.facebook.net",
+          "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+          "font-src 'self' data: https://fonts.gstatic.com",
+          "img-src 'self' data: blob: https:",
+          "connect-src 'self' https:",
+          "worker-src 'self' blob:",
+          "manifest-src 'self'",
+          "form-action 'self'",
+        ].join('; '),
+      );
+    }
+    next();
+  });
+
+  // ---------------------------------------------------------------------------
+  // 0. Better Auth Endpoints (/api/auth/*) — MUST mount BEFORE express.json()
+  //    so Better Auth can parse raw request bodies and cookies cleanly.
+  // ---------------------------------------------------------------------------
+  app.all('/api/auth/*', (req, res) => {
+    void betterAuthHandler(req, res);
+  });
+  app.all('/api/auth', (req, res) => {
+    void betterAuthHandler(req, res);
+  });
+
+  // ---------------------------------------------------------------------------
+  // 1. Signed Webhook Endpoints — MUST use raw Buffer BEFORE express.json()
+  //    so exact request bytes are verified against HMAC-SHA256 signatures.
+  // ---------------------------------------------------------------------------
+  const rawWebhookMiddleware = express.raw({ type: '*/*', limit: '1mb' });
+
+  app.get('/api/payments/webhook', (req, res) => {
+    void paymentWebhookHandler(req, res);
+  });
+  app.post('/api/payments/webhook', rawWebhookMiddleware, (req, res) => {
+    const rawBody = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
+    void paymentWebhookHandler(
+      { method: req.method, headers: req.headers, rawBody },
+      res,
+    );
+  });
+
+  app.get('/api/momenu/webhook', (req, res) => {
+    void paymentWebhookHandler(req, res);
+  });
+  app.post('/api/momenu/webhook', rawWebhookMiddleware, (req, res) => {
+    const rawBody = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
+    void paymentWebhookHandler(
+      { method: req.method, headers: req.headers, rawBody },
+      res,
+    );
+  });
+
+  // ---------------------------------------------------------------------------
+  // 2. JSON Payment, Status, Merchant Charges & Health Endpoints
+  // ---------------------------------------------------------------------------
+  app.use('/api', express.json({ limit: '512kb' }));
+
+  app.get('/api/payments/health', (req, res) => {
+    void paymentHealthHandler(req, res);
+  });
+
+  app.post('/api/payments/mcx', (req, res) => {
+    void mcxPaymentHandler(req, res);
+  });
+
+  app.post('/api/momenu/mcx', (req, res) => {
+    void mcxPaymentHandler(req, res);
+  });
+
+  app.post('/api/payments/reference', (req, res) => {
+    void referencePaymentHandler(req, res);
+  });
+
+  app.post('/api/momenu/reference', (req, res) => {
+    void referencePaymentHandler(req, res);
+  });
+
+  app.get('/api/payments/status', (req, res) => {
+    void paymentStatusHandler(req, res);
+  });
+
+  app.get('/api/payments/status/:transactionId', (req, res) => {
+    void paymentStatusHandler(
+      {
+        method: req.method,
+        headers: req.headers,
+        query: {
+          ...(req.query as Record<string, string | string[] | undefined>),
+          transactionId: req.params.transactionId,
+        },
+        url: req.url,
+      },
+      res,
+    );
+  });
+
+  app.get('/api/health', (req, res) => {
+    void handleHealthCheck(req, res);
+  });
+
+  app.use('/api/v1', (req, res) => {
+    const pathname = (req.originalUrl || req.url || '').split('?')[0];
+    const segments = pathname
+      .replace(/^\/api\/v1\/?/, '')
+      .split('/')
+      .filter(Boolean);
+    void handleV1Route(req, res, segments);
+  });
+
+  app.use('/oauth', express.json({ limit: '128kb' }));
+  app.use('/oauth', express.urlencoded({ extended: false }));
+  app.all('/oauth/:action', (req, res) => {
+    void handleOAuthRoute(req, res, req.params.action);
+  });
+
+  app.get('/api/mcp', (req, res) => {
+    void mcpHandler(req, res);
+  });
+
+  app.post('/api/mcp', (req, res) => {
+    void mcpHandler(req, res);
+  });
+
+  app.get('/api/db/health', (req, res) => {
+    void dbHealthHandler(req, res);
+  });
+
+  app.get('/api/db/config', (req, res) => {
+    void dbConfigHandler(req, res);
+  });
+
+  app.post('/api/db/bootstrap', (req, res) => {
+    void dbBootstrapHandler(req, res);
+  });
+
+  app.get('/api/db/inspect', (req, res) => {
+    void dbInspectHandler(req, res);
+  });
+
+  app.post('/api/db/purge', (req, res) => {
+    void dbPurgeHandler(req, res);
+  });
+
+  app.post('/api/admin/stress-test', (req, res) => {
+    void adminStressTestHandler(req, res);
+  });
+
+  // ---------------------------------------------------------------------------
+  // 3. Frontend Serving (Vite dev middleware in dev, dist/ static in prod)
+  // ---------------------------------------------------------------------------
+  if (!isProduction) {
+    const enableHmr = process.env.ENABLE_HMR === 'true' && process.env.DISABLE_HMR !== 'true';
+    if (!enableHmr) {
+      app.get('/@vite/client', (_req, res) => {
+        res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+        res.setHeader('Cache-Control', 'no-store');
+        res.send(`
+const sheetsMap = new Map();
+export function updateStyle(id, content) {
+  let style = sheetsMap.get(id);
+  if (!style) {
+    style = document.createElement('style');
+    style.setAttribute('type', 'text/css');
+    style.setAttribute('data-vite-dev-id', id);
+    style.textContent = content;
+    document.head.appendChild(style);
+    sheetsMap.set(id, style);
+  } else if (style.textContent !== content) {
+    style.textContent = content;
+  }
+}
+export function removeStyle(id) {
+  const style = sheetsMap.get(id);
+  if (style) {
+    document.head.removeChild(style);
+    sheetsMap.delete(id);
+  }
+}
+export function createHotContext() {
+  return {
+    data: {},
+    accept() {},
+    acceptExports() {},
+    dispose() {},
+    prune() {},
+    decline() {},
+    invalidate() {},
+    on() {},
+    off() {},
+    send() {},
+  };
+}
+export function injectQuery(url, queryToInject) {
+  if (url[0] !== '.' && url[0] !== '/') return url;
+  const pathname = url.replace(/[?#].*$/, '');
+  const { search, hash } = new URL(url, 'http://vite.dev');
+  return pathname + '?' + queryToInject + (search ? '&' + search.slice(1) : '') + (hash || '');
+}
+export class ErrorOverlay extends HTMLElement {}
+`);
+      });
+    }
+
+    const { createServer: createViteServer } = await import('vite');
+    const vite = await createViteServer({
+      server: {
+        middlewareMode: true,
+        hmr: enableHmr ? { server: httpServer } : false,
+        ws: enableHmr ? undefined : false,
+        watch: process.env.DISABLE_HMR === 'true' ? null : undefined,
+      },
+      appType: 'spa',
+    });
+    app.use(vite.middlewares);
+  } else {
+    const distDir = path.resolve(__dirname, 'dist');
+    app.use(express.static(distDir, { index: false }));
+    app.get('*', (_req, res) => {
+      const indexPath = path.join(distDir, 'index.html');
+      if (fs.existsSync(indexPath)) {
+        res.sendFile(indexPath);
+      } else {
+        res.status(404).send('Application build not found.');
+      }
+    });
+  }
+
+  httpServer.listen(PORT, '0.0.0.0', () => {
+    console.log(`PAGUEI! server running on http://0.0.0.0:${PORT} [storage=${getStorageMode()}]`);
+    void ensureNeonSchemaReady().catch((err) => {
+      console.error('[Neon] Auto-migration warning:', err instanceof Error ? err.message : err);
+    });
+  });
+}
+
+void startServer();

@@ -1,0 +1,83 @@
+# PAGUEI! — Technical SEO & AI Search Crawler Policy
+# Production domain: https://paguei.ao
+
+User-agent: *
+Allow: /
+Allow: /documentacao
+Allow: /developers
+Allow: /developers/docs/
+Allow: /privacidade
+Allow: /termos
+Allow: /cookies
+Allow: /suporte
+Disallow: /api/
+Disallow: /oauth/
+Disallow: /painel/
+Disallow: /admin/
+Disallow: /admin-login
+Disallow: /entrar
+Disallow: /criar-conta
+Disallow: /checkout
+
+# Search & AI Search retrieval bots (explicitly allowed on public pages)
+User-agent: Googlebot
+Allow: /
+Disallow: /api/
+Disallow: /oauth/
+Disallow: /painel/
+Disallow: /admin/
+
+User-agent: Bingbot
+Allow: /
+Disallow: /api/
+Disallow: /oauth/
+Disallow: /painel/
+Disallow: /admin/
+
+User-agent: OAI-SearchBot
+Allow: /
+Disallow: /api/
+Disallow: /oauth/
+Disallow: /painel/
+Disallow: /admin/
+
+User-agent: ChatGPT-User
+Allow: /
+Disallow: /api/
+Disallow: /oauth/
+Disallow: /painel/
+Disallow: /admin/
+
+User-agent: PerplexityBot
+Allow: /
+Disallow: /api/
+Disallow: /oauth/
+Disallow: /painel/
+Disallow: /admin/
+
+User-agent: Claude-SearchBot
+Allow: /
+Disallow: /api/
+Disallow: /oauth/
+Disallow: /painel/
+Disallow: /admin/
+
+User-agent: Applebot
+Allow: /
+Disallow: /api/
+Disallow: /oauth/
+Disallow: /painel/
+Disallow: /admin/
+
+# Model training crawlers (restricted from private/internal areas)
+User-agent: GPTBot
+Disallow: /api/
+Disallow: /oauth/
+Disallow: /painel/
+Disallow: /admin/
+Disallow: /checkout
+
+User-agent: CCBot
+Disallow: /
+
+Sitemap: https://paguei.ao/sitemap.xml
