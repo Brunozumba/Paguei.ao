@@ -127,6 +127,10 @@ export function computeSplitAmounts(
   };
 }
 
+/**
+ * Local-only display calculation. No merchant ID, IBAN, NIF or processor credentials
+ * are inserted into a browser payment request; the server resolves these from Neon.
+ */
 export function buildPaymentPayload(req: GatewayPaymentRequest, method: 'mcx' | 'reference') {
   const splitCalc = computeSplitAmounts(
     req.amount,
@@ -135,51 +139,15 @@ export function buildPaymentPayload(req: GatewayPaymentRequest, method: 'mcx' | 
     req.feePayer ?? 'customer',
   );
   const msisdn = normalizeAngolanMsisdn(req.phoneNumber);
-  const localPhone = msisdn.slice(3);
-  const externalReference =
-    req.externalReference || `PG-${Math.floor(908500 + Math.random() * 90000)}`;
-
+  const externalReference = req.externalReference || `PG-${Math.floor(908500 + Math.random() * 90000)}`;
   const payload: Record<string, unknown> = {
-    paymentInfo:
-      method === 'mcx'
-        ? { amount: splitCalc.chargedAmount, phoneNumber: msisdn }
-        : { amount: splitCalc.chargedAmount },
-    products: [
-      {
-        id: '1',
-        productName: req.productName || 'Pagamento PAGUEI!',
-        productPrice: splitCalc.chargedAmount,
-        productQuantity: 1,
-        iva: req.defaultIva ?? 0,
-      },
-    ],
-    instantWithdraw: true,
-    merchantReferenceId: req.merchantId || 'mrc_paguei_ao',
-    externalReference,
-    totalFeePercent: splitCalc.totalFeePercent,
-    customer: {
-      phone: localPhone,
-      ...(req.customerName ? { name: req.customerName } : {}),
-      ...(req.customerNif ? { nif: req.customerNif } : {}),
-    },
+    amountAoa: splitCalc.chargedAmount,
+    methodCode: method === 'mcx' ? 'mcx_express' : 'bank_reference',
+    productName: req.productName || 'Pagamento PAGUEI!',
+    customerPhone: msisdn,
+    ...(req.customerName ? { customerName: req.customerName } : {}),
+    reference: externalReference,
   };
-
-  // Direct Merchant Split: 96% (merchantNetAmount) routes directly to the merchant's registered IBAN,
-  // 2% stays in platform account, 2% goes to gateway. Server also resolves merchant account from Neon PostgreSQL.
-  const cleanIban = (req.merchantIban || '').replace(/\s+/g, '').toUpperCase();
-  const cleanNif = (req.merchantBiOrNif || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
-  if (req.splitEnabled === false) {
-    payload.split = false;
-  } else if (/^AO\d{23}$/.test(cleanIban) && req.merchantName && cleanNif.length >= 9) {
-    payload.split = true;
-    payload.iban = cleanIban;
-    payload.isPercent = false;
-    payload.value = splitCalc.merchantNetAmount;
-    payload.beneficiaryName = req.merchantName;
-    payload.beneficiaryNif = cleanNif;
-    payload.description = `Repasse Direto PAGUEI! (${100 - splitCalc.totalFeePercent}% p/ conta do comerciante)`;
-  }
-
   return { payload, externalReference, splitCalc };
 }
 
