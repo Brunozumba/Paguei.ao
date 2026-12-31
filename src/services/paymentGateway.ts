@@ -257,7 +257,7 @@ async function createPagueiPayment(
         ? `/api/v1/public/payment-links/${encodeURIComponent(req.paymentLinkSlug!)}/payments`
         : '/api/v1/payments';
     const paymentBody: Record<string, unknown> = {
-      amountAoa: splitCalc.chargedAmount,
+      amountAoa: publicCheckout || publicPaymentLink ? Math.round(req.amount) : splitCalc.chargedAmount,
       methodCode: paymentMethodCode,
       customerPhone: req.phoneNumber,
       customerName: req.customerName || undefined,
