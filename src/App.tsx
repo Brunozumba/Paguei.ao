@@ -324,6 +324,45 @@ export default function App() {
     setPageViews(views);
   }, []);
 
+  // Refresh active dashboards from Neon so changes made in another session appear without reload.
+  useEffect(() => {
+    if (!adminWorkspaceOpen && !workspaceOpen) return;
+    let active = true;
+    let refreshing = false;
+
+    const refreshActiveDashboards = async () => {
+      if (!active || refreshing || document.visibilityState === 'hidden') return;
+      refreshing = true;
+      try {
+        const tasks: Promise<unknown>[] = [];
+        if (adminWorkspaceOpen) tasks.push(hydrateAdminWorkspace());
+        if (workspaceOpen && session) {
+          tasks.push(hydrateUserWorkspace(session));
+          tasks.push(pagueiBackend.admin.getSettings().then(setSystemSettings));
+          tasks.push(pagueiBackend.announcements.list().then(setAnnouncements));
+        }
+        await Promise.all(tasks);
+      } catch {
+        // Keep the last known dashboard state; the next cycle retries automatically.
+      } finally {
+        refreshing = false;
+      }
+    };
+
+    const timer = window.setInterval(() => void refreshActiveDashboards(), 10000);
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') void refreshActiveDashboards();
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
+    void refreshActiveDashboards();
+
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
+  }, [adminWorkspaceOpen, workspaceOpen, session, hydrateAdminWorkspace, hydrateUserWorkspace]);
+
   // Hydrate global state + sessions + record initial page view
   useEffect(() => {
     let mounted = true;
@@ -1155,7 +1194,7 @@ export default function App() {
           staff={adminStaff}
           logs={systemLogs}
           pageViews={pageViews}
-          onCreateMerchant={(p) => void handleCreateMerchant(p)}
+          onCreateMerchant={handleCreateMerchant}
           onUpdateMerchant={(u) => void handleUpdateMerchant(u)}
           onUpdateMerchantStatus={(id, st, reason) => void handleUpdateMerchantStatus(id, st, reason)}
           onDeleteMerchant={(id) => void handleDeleteMerchant(id)}
