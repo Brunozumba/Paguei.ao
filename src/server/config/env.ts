@@ -14,8 +14,8 @@ function deriveScopedSecret(purpose: string, fallback: string): string {
     process.env.SESSION_SECRET ||
     process.env.DATABASE_URL ||
     process.env.POSTGRES_URL ||
-    process.env.MOMENU_API_KEY_WEBHOOK_SECRET ||
-    process.env.MOMENU_WEBHOOK_SECRET ||
+    process.env.PAYMENT_PROVIDER_WEBHOOK_SECRET ||
+    process.env.PAGUEI_WEBHOOK_SECRET ||
     process.env.PAYMENT_WEBHOOK_SECRET ||
     ''
   ).trim();
