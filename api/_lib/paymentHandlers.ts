@@ -74,7 +74,7 @@ export async function handlePaymentHealth(req: ApiRequest, res: ApiResponse) {
 
   const missing: string[] = [];
   if (!apiKeyConfigured) missing.push('MOMENU_API_KEY');
-  if (!webhookSecretConfigured) missing.push('MOMENU_API_KEY_WEBHOOK_SECRET');
+  if (!webhookSecretConfigured) missing.push('MOMENU_WEBHOOK_SECRET');
   if (!databaseConfigured) missing.push('DATABASE_URL');
   else if (!databaseConnected) missing.push('NEON_DATABASE_CONNECTION');
 
@@ -382,7 +382,7 @@ export async function handlePaymentReference(req: ApiRequest, res: ApiResponse) 
       mode: 'production',
       error: 'PAYMENT_GATEWAY_KEY_NOT_CONFIGURED',
       message:
-        'A chave de produção dos pagamentos ainda não foi adicionada nas definições do servidor (PAYMENT_GATEWAY_API_KEY).',
+        'A chave de produção dos pagamentos ainda não foi adicionada nas definições do servidor (MOMENU_API_KEY).',
     });
     return;
   }

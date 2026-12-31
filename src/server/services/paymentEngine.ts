@@ -185,6 +185,7 @@ export async function createPayment(params: {
       beneficiaryName: params.merchant.accountHolder || params.merchant.businessName,
       beneficiaryNif: params.merchant.biNumber || undefined,
       merchantDirectAmountAoa: netAoa,
+      platformFeeAmountAoa: platformFeeAoa,
     },
   });
 

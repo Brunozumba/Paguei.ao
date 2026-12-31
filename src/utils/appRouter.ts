@@ -7,7 +7,8 @@
  */
 
 export const SYSTEM_ROOT_DOMAIN = 'paguei.ao';
-export const PRODUCTION_APP_URL = 'https://pagueiao.vercel.app';
+export const PRODUCTION_APP_URL =
+  typeof window !== 'undefined' ? window.location.origin : 'https://paguei.ao';
 
 export type MerchantRouteTab =
   | 'inicio'
@@ -221,7 +222,7 @@ export function buildCheckoutSubdomainUrl(productName?: string, query?: string):
 function extractSystemSubdomain(hostname?: string): string | null {
   if (!hostname) return null;
   const host = hostname.trim().toLowerCase().split(':')[0];
-  const suffixes = [`.${SYSTEM_ROOT_DOMAIN}`, '.pagueiao.vercel.app'];
+  const suffixes = [`.${SYSTEM_ROOT_DOMAIN}`];
   for (const suffix of suffixes) {
     if (host.endsWith(suffix)) {
       const sub = host.slice(0, -suffix.length).replace(/^www\./, '');

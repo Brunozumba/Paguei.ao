@@ -75,12 +75,12 @@ export function generateIdempotencyKey(prefix = 'pg'): string {
 }
 
 export function getDefaultWebhookUrl(): string {
-  if (typeof window === 'undefined') return 'https://pagueiao.vercel.app/api/payments/webhook';
+  if (typeof window === 'undefined') return 'https://paguei.ao/api/payments/webhook';
   return `${window.location.origin}/api/payments/webhook`;
 }
 
 export function getDefaultAuthorizedDomains(): string[] {
-  const domains = ['pagueiao.vercel.app'];
+  const domains = ['paguei.ao'];
   if (typeof window !== 'undefined' && window.location.host) {
     domains.unshift(window.location.host);
   }

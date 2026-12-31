@@ -126,6 +126,23 @@ export default defineConfig(() => {
         '@': path.resolve(import.meta.dirname, '.'),
       },
     },
+    build: {
+      chunkSizeWarningLimit: 600,
+      rolldownOptions: {
+        output: {
+          codeSplitting: {
+            groups: [
+              { name: 'vendor-react', test: /node_modules[\\/](react|react-dom|scheduler)[\\/]/ },
+              { name: 'vendor-motion', test: /node_modules[\\/]motion[\\/]/ },
+              { name: 'vendor-charts', test: /node_modules[\\/]recharts[\\/]/ },
+              { name: 'vendor-three', test: /node_modules[\\/]three[\\/]/ },
+              { name: 'vendor-pdf', test: /node_modules[\\/](jspdf|html2canvas|dompurify)[\\/]/ },
+              { name: 'vendor-icons', test: /node_modules[\\/]lucide-react[\\/]/ },
+            ],
+          },
+        },
+      },
+    },
     server: {
       // HMR is disabled in AI Studio via DISABLE_HMR env var.
       // Do not modify—file watching is disabled to prevent flickering during agent edits.

@@ -21,6 +21,7 @@ export interface ProviderCreatePaymentInput {
     beneficiaryName?: string;
     beneficiaryNif?: string;
     merchantDirectAmountAoa?: number;
+    platformFeeAmountAoa?: number;
   };
 }
 
@@ -173,13 +174,15 @@ export class MoMenuProviderAdapter implements PaymentProviderAdapter {
       /^AO\d{23}$/.test(settle.iban.replace(/\s+/g, '').toUpperCase()) &&
       settle.beneficiaryName &&
       settle.beneficiaryNif &&
+      (settle.platformFeeAmountAoa ?? 0) >= 50 &&
       (settle.merchantDirectAmountAoa ?? 0) >= 50
     ) {
       splitRequested = true;
       payload.split = true;
       payload.iban = settle.iban.replace(/\s+/g, '').toUpperCase();
       payload.isPercent = false;
-      payload.value = settle.merchantDirectAmountAoa;
+      // `value` is the platform's 2% commission; MoMenu settles the remaining 96% to the seller IBAN.
+      payload.value = settle.platformFeeAmountAoa;
       payload.beneficiaryName = settle.beneficiaryName;
       payload.beneficiaryNif = settle.beneficiaryNif;
       payload.description = `Liquidação PAGUEI! ${input.reference}`;

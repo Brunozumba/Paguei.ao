@@ -1296,7 +1296,7 @@ test('17. Full-stack E2E sweep across every layer: auth, Resend emails, API keys
   });
 
   try {
-    // 1) Health check reports Resend configured
+    // 1) Health check reports Google AI Studio platform cleanly
     const healthRes = await invokeHandler(
       async (req, res) => {
         await handleHealthCheck(req, res);
@@ -1304,8 +1304,8 @@ test('17. Full-stack E2E sweep across every layer: auth, Resend emails, API keys
       { method: 'GET', url: '/api/health' },
     );
     assert.equal(healthRes.status, 200);
-    assert.equal(healthRes.body.data.email.provider, 'resend');
-    assert.equal(healthRes.body.data.email.configured, true);
+    assert.equal(healthRes.body.data.platform, 'google-ai-studio');
+    assert.equal(healthRes.body.data.email, undefined);
 
     // 2) Register merchant -> verification email dispatched with ?verifyToken=
     const reg = await callV1('POST', '/auth/register', {
@@ -1460,7 +1460,7 @@ test('17. Full-stack E2E sweep across every layer: auth, Resend emails, API keys
         title: 'Novidade PAGUEI! API v1',
         message: 'Os pagamentos instantâneos e notificações por e-mail estão ativos.',
         ctaLabel: 'Abrir Painel',
-        ctaUrl: 'https://pagueiao.vercel.app',
+        ctaUrl: 'https://paguei.ao',
         target: 'all',
       },
     });
@@ -1543,13 +1543,11 @@ test('Production environment validation fails closed without required service co
   ];
   const previous = new Map(keys.map((key) => [key, process.env[key]]));
   const previousNodeEnv = process.env.NODE_ENV;
-  const previousVercelEnv = process.env.VERCEL_ENV;
   try {
     for (const key of keys) delete process.env[key];
-    process.env.NODE_ENV = 'production';
-    process.env.VERCEL_ENV = 'preview';
+    process.env.NODE_ENV = 'test';
     assert.doesNotThrow(() => getEnvConfig());
-    delete process.env.VERCEL_ENV;
+    process.env.NODE_ENV = 'production';
     assert.throws(() => getEnvConfig(), /Missing required production environment variables: DATABASE_URL/);
   } finally {
     for (const key of keys) {
@@ -1559,8 +1557,6 @@ test('Production environment validation fails closed without required service co
     }
     if (previousNodeEnv === undefined) delete process.env.NODE_ENV;
     else process.env.NODE_ENV = previousNodeEnv;
-    if (previousVercelEnv === undefined) delete process.env.VERCEL_ENV;
-    else process.env.VERCEL_ENV = previousVercelEnv;
   }
 });
 
@@ -1963,7 +1959,8 @@ test('26. Public /api/health hides sender email address and exposes Better Auth 
   );
   assert.equal(statusCode, 200);
   assert.equal(jsonBody.ok, true);
-  assert.equal(jsonBody.data.email.fromEmail, undefined, 'fromEmail não deve ser exposto publicamente');
+  assert.equal(jsonBody.data.platform, 'google-ai-studio');
+  assert.equal(jsonBody.data.email, undefined, 'dados de e-mail externo não devem ser expostos publicamente');
   assert.equal(typeof jsonBody.data.auth.betterAuthConfigured, 'boolean');
   assert.equal(jsonBody.data.auth.basePath, '/api/auth');
 });
@@ -2021,4 +2018,66 @@ test('28. ADMIN_BOOTSTRAP_PASSCODE works, rate limiter pruning cleans stale entr
   });
   assert.deepEqual(scrubbed, { plan: 'default', amount_bucket: '10k_50k' });
 });
+
+test('29. Minimal production config boots with only DATABASE_URL and derives scoped internal secrets', async () => {
+  const keys = [
+    'DATABASE_URL',
+    'DIRECT_URL',
+    'SESSION_SECRET',
+    'API_KEY_PEPPER',
+    'ENCRYPTION_KEY',
+    'OAUTH_TOKEN_SECRET',
+    'WEBHOOK_SIGNING_SECRET',
+    'MOMENU_API_KEY',
+    'MOMENU_WEBHOOK_SECRET',
+    'RESEND_API_KEY',
+    'RESEND_FROM_EMAIL',
+  ];
+  const prev = new Map(keys.map((k) => [k, process.env[k]]));
+  const prevEnv = process.env.NODE_ENV;
+  try {
+    for (const k of keys) delete process.env[k];
+    process.env.NODE_ENV = 'production';
+    process.env.DATABASE_URL = 'postgresql://user:pass@ep-example.neon.tech/paguei?sslmode=require';
+    const cfg = getEnvConfig();
+    assert.ok(cfg.sessionSecret.length >= 32);
+    assert.ok(cfg.apiKeyPepper.length >= 32);
+    assert.ok(cfg.encryptionKey.length >= 32);
+    assert.ok(cfg.oauthTokenSecret.length >= 32);
+    assert.ok(cfg.webhookSigningSecret.length >= 32);
+    assert.notEqual(cfg.sessionSecret, cfg.apiKeyPepper);
+    assert.equal(cfg.momenuApiKey, '');
+    assert.equal(cfg.resendApiKey, '');
+  } finally {
+    for (const k of keys) {
+      const val = prev.get(k);
+      if (val === undefined) delete process.env[k];
+      else process.env[k] = val;
+    }
+    if (prevEnv === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = prevEnv;
+  }
+
+  let healthBody: Record<string, any> = {};
+  await handleHealthCheck(
+    { method: 'GET', headers: { host: 'localhost:3000' } },
+    {
+      status() {
+        return this;
+      },
+      json(payload) {
+        healthBody = payload as Record<string, any>;
+      },
+    },
+  );
+  assert.equal(healthBody.ok, true);
+  assert.equal(healthBody.data.platform, 'google-ai-studio');
+  assert.equal(typeof healthBody.data.secrets.databaseUrlConfigured, 'boolean');
+  assert.equal(typeof healthBody.data.secrets.sessionSecretConfigured, 'boolean');
+  assert.equal(typeof healthBody.data.secrets.paymentsApiConfigured, 'boolean');
+  assert.equal(typeof healthBody.data.secrets.paymentsWebhookConfigured, 'boolean');
+  assert.equal(healthBody.data.secrets.emailConfigured, undefined);
+  assert.equal(healthBody.data.email, undefined);
+});
+
 

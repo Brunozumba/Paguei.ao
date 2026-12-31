@@ -13,8 +13,7 @@ function buildTrustedOrigins(baseUrl: string, authorizedDomains: string[]): stri
     baseUrl,
     'https://paguei.ao',
     'https://*.paguei.ao',
-    'https://pagueiao.vercel.app',
-    'https://*.vercel.app',
+    'https://*.run.app',
     'http://localhost:3000',
     'http://127.0.0.1:3000',
   ]);
@@ -41,7 +40,7 @@ function createBetterAuthInstance() {
     throw new Error('Neon PostgreSQL não está configurado para Better Auth.');
   }
   const env = getEnvConfig();
-  const baseURL = (env.betterAuthUrl || env.appUrl || 'https://pagueiao.vercel.app').replace(/\/+$/, '');
+  const baseURL = (env.betterAuthUrl || env.appUrl || 'http://localhost:3000').replace(/\/+$/, '');
   const secret = env.betterAuthSecret || env.sessionSecret;
   const isHttps = baseURL.startsWith('https://');
   const db = drizzle(pgPool, { schema: betterAuthSchema });

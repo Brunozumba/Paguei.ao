@@ -105,14 +105,16 @@ export function AdminAnnouncementsModule({
       const res = await pagueiBackend.admin.sendTestEmail();
       onNotify(
         'E-mail de teste enviado!',
-        `Entregue via Resend para ${res.to}${res.emailId ? ` (ID: ${res.emailId})` : ''}.`,
+        `Entregue para ${res.to}${res.emailId ? ` (ID: ${res.emailId})` : ''}.`,
         'success',
       );
-      onAddLog('info', 'admin', `Teste Resend enviado para ${res.to}`);
+      onAddLog('info', 'admin', `E-mail de teste enviado para ${res.to}`);
     } catch (err) {
       onNotify(
-        'Falha no teste Resend',
-        err instanceof Error ? err.message : 'Verifique RESEND_API_KEY nas variáveis do servidor.',
+        'Envio de e-mail desativado',
+        err instanceof Error
+          ? err.message
+          : 'Serviço de e-mail externo desativado — contas são ativadas automaticamente no registo.',
         'info',
       );
     } finally {
@@ -347,21 +349,21 @@ export function AdminAnnouncementsModule({
           </div>
           <div className="min-w-0">
             <div className="text-xs font-bold text-[#0A0A0C] dark:text-white flex items-center gap-2">
-              <span>E-mails Transacionais &amp; Comunicados (Resend)</span>
+              <span>Notificações &amp; Comunicados Internos</span>
               <span
                 className={`text-[10px] font-mono font-bold px-2 py-0.5 rounded-md ${
                   emailStatus?.configured
                     ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-400'
-                    : 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                    : 'bg-zinc-500/15 text-zinc-600 dark:text-zinc-300'
                 }`}
               >
-                {emailStatus?.configured ? 'CONFIGURADO' : 'AGUARDANDO CHAVE'}
+                {emailStatus?.configured ? 'EMAIL ATIVO' : 'EMAIL EXTERNO DESATIVADO'}
               </span>
             </div>
             <p className="text-[11px] text-zinc-500 truncate">
               {emailStatus?.configured
                 ? `Remetente ativo: ${emailStatus.fromEmail} · Verificação, recuperação, recibos e anúncios.`
-                : 'Defina RESEND_API_KEY e RESEND_FROM_EMAIL na Vercel para disparar e-mails reais.'}
+                : 'Serviço de e-mail externo desativado — novas contas são ativadas automaticamente no registo.'}
             </p>
           </div>
         </div>
@@ -752,7 +754,7 @@ export function AdminAnnouncementsModule({
                 type="url"
                 value={ctaUrl}
                 onChange={(e) => setCtaUrl(e.target.value)}
-                placeholder="https://pagueiao.vercel.app/..."
+                placeholder="https://paguei.ao/..."
                 className="min-h-[36px] px-2.5 py-1 text-xs font-mono bg-[#F8FAFC] dark:bg-[#0A0A0C] border border-zinc-300 dark:border-zinc-700 rounded-xl"
               />
             </div>

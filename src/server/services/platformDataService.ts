@@ -71,9 +71,9 @@ export function createDefaultServerSystemSettings(): Record<string, unknown> {
       instantWithdraw: true,
       splitEnabled: true,
       defaultIva: 0,
-      webhookEndpointUrl: `${(process.env.APP_URL || 'https://pagueiao.vercel.app').replace(/\/+$/, '')}/api/payments/webhook`,
+      webhookEndpointUrl: `${(process.env.APP_URL || 'https://paguei.ao').replace(/\/+$/, '')}/api/payments/webhook`,
       webhookEvents: ['payment.confirmed', 'invoice.created', 'payment.failed'],
-      authorizedDomains: ['paguei.ao', 'pagueiao.vercel.app'],
+      authorizedDomains: ['paguei.ao'],
     },
     platformBankAccounts: [],
     databaseSync: {
@@ -213,7 +213,7 @@ export async function savePlatformSystemSettings(
   };
 
   const db = getDb();
-  if (!db && (process.env.VERCEL_ENV === 'production' || process.env.NODE_ENV === 'production')) {
+  if (!db && process.env.NODE_ENV === 'production') {
     throw new ApiError(
       503,
       'PERSISTENT_DATABASE_UNAVAILABLE',

@@ -7,7 +7,7 @@ import {
 } from '../_lib/webhookCore.ts';
 
 /**
- * Vercel Serverless Function: GET / POST /api/payments/webhook
+ * Express / Node handler: GET / POST /api/payments/webhook (and /api/momenu/webhook)
  * Signed HMAC-SHA256 webhook receiver using raw request bytes.
  */
 export const config = {

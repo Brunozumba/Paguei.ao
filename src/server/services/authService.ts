@@ -18,6 +18,7 @@ import {
 import { createApiKeyForMerchant, type PublicApiKeyView } from './apiKeyService.ts';
 import { recordAuditLog } from './auditService.ts';
 import {
+  isResendConfigured,
   sendAccountVerificationEmail,
   sendPasswordChangedEmail,
   sendPasswordResetEmail,
@@ -58,9 +59,12 @@ export interface RegisterResult {
     emailVerified: boolean;
   };
   verificationRequired: boolean;
+  autoActivated?: boolean;
   emailSent?: boolean;
   /** Returned only outside strict production SMTP mode so dev/preview/tests can complete verification without fake mail servers */
   verificationToken?: string;
+  /** Returned only when auto-activated in production without an email provider configured */
+  provisioned?: EmailVerifyProvisioningResult;
 }
 
 export async function registerUser(params: {
@@ -146,8 +150,29 @@ export async function registerUser(params: {
     },
   });
 
-  // Never expose raw verification tokens from production HTTP responses, even when
-  // Resend is temporarily unavailable. The user can request a fresh email safely.
+  // Production without an email provider: auto-activate and provision workspace cleanly
+  // (never leak raw verification tokens in HTTP responses).
+  if (process.env.NODE_ENV === 'production' && !isResendConfigured() && !emailDispatch.sent) {
+    const provisioned = await verifyEmailAndAutoProvision({
+      token: rawVerificationToken,
+      businessName: params.businessName || params.fullName,
+      ipAddress: params.ipAddress,
+    });
+    return {
+      user: {
+        id: user.id,
+        email: user.email,
+        role: user.role,
+        emailVerified: true,
+      },
+      verificationRequired: false,
+      autoActivated: true,
+      emailSent: false,
+      provisioned,
+    };
+  }
+
+  // Never expose raw verification tokens from production HTTP responses when SMTP is enabled.
   const hideRawToken = process.env.NODE_ENV === 'production';
 
   return {

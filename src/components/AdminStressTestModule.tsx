@@ -26,7 +26,7 @@ import {
 import type { SystemLogEntry, SystemLogLevel } from '../types/paguei';
 
 type StressMode = 'webhooks' | 'payments' | 'mixed';
-type StressTarget = 'current' | 'vercel';
+type StressTarget = 'current' | 'production';
 
 interface StressSample {
   index: number;
@@ -257,15 +257,15 @@ export function AdminStressTestModule({
               <button
                 type="button"
                 disabled={running}
-                onClick={() => setTarget('vercel')}
+                onClick={() => setTarget('production')}
                 className={`px-3 py-2 rounded-lg text-xs font-bold transition-colors inline-flex items-center justify-center gap-1.5 cursor-pointer ${
-                  target === 'vercel'
+                  target === 'production'
                     ? 'bg-[#7DD3FC] text-[#0A0A0C]'
                     : 'text-zinc-300 hover:bg-zinc-900 hover:text-white'
                 }`}
               >
                 <Globe className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                <span className="truncate">pagueiao.vercel.app</span>
+                <span className="truncate">paguei.ao</span>
               </button>
             </div>
           </div>
@@ -502,7 +502,7 @@ export function AdminStressTestModule({
                           : run.mode === 'payments'
                             ? 'Só Pagamentos'
                             : 'Tudo junto'}{' '}
-                        · {run.target === 'vercel' ? 'Vercel' : 'Servidor Atual'}
+                        · {run.target === 'production' ? 'Produção' : 'Servidor Atual'}
                       </div>
                       <div className="font-mono tabular-nums text-[10px] text-zinc-500">
                         {run.succeeded}/{run.totalRequests} certos · P95 {run.latency.p95}ms

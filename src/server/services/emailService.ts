@@ -103,7 +103,7 @@ function renderBrandedEmailLayout(params: {
 }): string {
   const safeCtaUrl = sanitizeSafeLink(params.ctaUrl);
   const env = getEnvConfig();
-  const safeAppUrl = sanitizeSafeLink(env.appUrl) || 'https://pagueiao.vercel.app';
+  const safeAppUrl = sanitizeSafeLink(env.appUrl) || 'https://paguei.ao';
 
   return `<!DOCTYPE html>
 <html lang="pt">
@@ -208,7 +208,7 @@ export async function sendTransactionalEmail(
       skipped: true,
       provider: 'unconfigured',
       attempts: 0,
-      error: 'RESEND_API_KEY não configurado no servidor.',
+      error: 'Serviço de e-mail externo desativado nesta instância.',
     };
   }
 

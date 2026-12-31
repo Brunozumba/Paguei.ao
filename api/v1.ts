@@ -46,10 +46,8 @@ function extractV1Segments(req: ServerRequest): string[] {
 }
 
 /**
- * Vercel Serverless Function entrypoint for all /api/v1/* routes.
- * Routed via vercel.json rewrite: /api/v1/:path* -> /api/v1?__route=:path*
- * (Uses a standard static filename so Vercel Vite/Node runtime never fails
- * with FUNCTION_INVOCATION_FAILED on Next.js catch-all [...route] filenames.)
+ * Express / Node handler entrypoint for all /api/v1/* routes.
+ * Mounted by server.ts for Google AI Studio deployments.
  */
 export default async function handler(req: ServerRequest, res: ServerResponse) {
   try {

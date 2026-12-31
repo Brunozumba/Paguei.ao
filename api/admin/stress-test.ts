@@ -6,10 +6,10 @@ import {
   type ApiResponse,
 } from '../_lib/paymentCore.ts'; import { requireAdminAuth } from '../_lib/dbHandlers.ts';
 
-export const VERCEL_PRODUCTION_URL = 'https://pagueiao.vercel.app';
+export const PRODUCTION_BASE_URL = (process.env.APP_URL || 'https://paguei.ao').replace(/\/+$/, '');
 
 type StressMode = 'webhooks' | 'payments' | 'mixed';
-type StressTarget = 'current' | 'vercel';
+type StressTarget = 'current' | 'production';
 
 interface SingleRequestSample {
   index: number;
@@ -28,8 +28,8 @@ function percentile(sorted: number[], p: number): number {
 }
 
 function resolveBaseOrigin(req: ApiRequest, target: StressTarget): string {
-  if (target === 'vercel') {
-    return VERCEL_PRODUCTION_URL;
+  if (target === 'production') {
+    return PRODUCTION_BASE_URL;
   }
   const rawHost = Array.isArray(req.headers['x-forwarded-host'])
     ? req.headers['x-forwarded-host'][0]
@@ -39,18 +39,14 @@ function resolveBaseOrigin(req: ApiRequest, target: StressTarget): string {
     .trim();
 
   // In local Express dev, prefer loopback HTTP to avoid TLS hairpinning issues
-  if (
-    /^(localhost|127\.0\.0\.1)(:\d+)?$/i.test(host)
-    
-    
-  ) {
+  if (/^(localhost|127\.0\.0\.1)(:\d+)?$/i.test(host)) {
     return `http://${host}`;
   }
   const rawProto = Array.isArray(req.headers['x-forwarded-proto'])
     ? req.headers['x-forwarded-proto'][0]
     : req.headers['x-forwarded-proto'];
   const proto = rawProto ? String(rawProto).split(',')[0].trim() : 'https';
-  return VERCEL_PRODUCTION_URL;
+  return host ? `${proto}://${host}` : PRODUCTION_BASE_URL;
 }
 
 async function runWebhookRequest(
@@ -95,8 +91,8 @@ async function runWebhookRequest(
     });
 
     const latencyMs = Math.max(1, Math.round(performance.now() - start));
-    // 200 = HMAC accepted; 401 on external Vercel host with different secret still proves live endpoint responded
-    const ok = res.status === 200 || (baseOrigin === VERCEL_PRODUCTION_URL && res.status === 401);
+    // 200 = HMAC accepted; 401 on external production host with different secret still proves live endpoint responded
+    const ok = res.status === 200 || (baseOrigin === PRODUCTION_BASE_URL && res.status === 401);
     return {
       index,
       kind: 'webhook',
@@ -193,7 +189,7 @@ export default async function handler(req: ApiRequest, res: ApiResponse) { const
     body.mode === 'webhooks' || body.mode === 'payments' || body.mode === 'mixed'
       ? body.mode
       : 'mixed';
-  const target: StressTarget = body.target === 'vercel' ? 'vercel' : 'current';
+  const target: StressTarget = body.target === 'production' ? 'production' : 'current';
   const requestedCount = Number(body.concurrency ?? 100);
   const concurrency = Math.max(10, Math.min(100, Number.isFinite(requestedCount) ? Math.round(requestedCount) : 100));
 

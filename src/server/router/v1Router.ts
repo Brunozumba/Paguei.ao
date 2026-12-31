@@ -526,25 +526,32 @@ export async function handleHealthCheck(req: ServerRequest, res: ServerResponse)
     ).trim(),
   );
 
+  const sessionSecretConfigured = Boolean(
+    (process.env.SESSION_SECRET || process.env.AUTH_SESSION_SECRET || process.env.BETTER_AUTH_SECRET || '').trim(),
+  );
+
   sendOk(res, {
     service: 'PAGUEI! Core API',
     version: '1.0.0',
     status: 'ok',
     timestamp: new Date().toISOString(),
     storageMode: getStorageMode(),
+    platform: 'google-ai-studio',
     database: {
       configured: isNeonConfigured(),
       status: dbHealth.connected ? 'connected' : dbHealth.configured ? 'error' : 'unconfigured',
       ...(typeof dbHealth.latencyMs === 'number' ? { latencyMs: dbHealth.latencyMs } : {}),
     },
+    secrets: {
+      databaseUrlConfigured: isNeonConfigured(),
+      sessionSecretConfigured,
+      paymentsApiConfigured: liveGatewayConfigured,
+      paymentsWebhookConfigured: webhookSecretConfigured,
+    },
     providers: {
       sandbox: 'ready',
       liveGatewayConfigured,
       webhookSecretConfigured,
-    },
-    email: {
-      provider: 'resend',
-      configured: isResendConfigured(),
     },
     auth: {
       betterAuthConfigured: isBetterAuthConfigured(),
@@ -756,6 +763,14 @@ export async function handleV1Route(
       if (sub1 === 'register' && method === 'POST') {
         const input = parseBody(registerSchema, req.body);
         const result = await registerUser({ ...input, ipAddress: ip });
+        if (result.provisioned?.sessionTokens) {
+          setAuthCookies(
+            req,
+            res,
+            result.provisioned.sessionTokens.sessionToken,
+            result.provisioned.sessionTokens.refreshToken,
+          );
+        }
         sendOk(res, result, 201);
         return;
       }
@@ -1821,7 +1836,7 @@ export async function handleV1Route(
         if (sub2 === 'status' && method === 'GET') {
           const env = getEnvConfig();
           sendOk(res, {
-            provider: 'resend',
+            provider: isResendConfigured() ? 'resend' : 'disabled',
             configured: isResendConfigured(),
             fromEmail: env.resendFromEmail,
             replyTo: env.resendReplyTo,
@@ -1845,14 +1860,14 @@ export async function handleV1Route(
           if (!result.sent) {
             throw new ApiError(
               result.skipped ? 503 : 502,
-              result.skipped ? 'RESEND_NOT_CONFIGURED' : 'RESEND_SEND_FAILED',
-              result.error || 'Falha ao enviar e-mail de teste via Resend.',
+              result.skipped ? 'EMAIL_NOT_CONFIGURED' : 'EMAIL_SEND_FAILED',
+              result.error || 'Serviço de e-mail externo desativado nesta instância.',
             );
           }
           await appendPlatformSystemLog({
             level: 'info',
             source: 'admin',
-            message: `E-mail de teste Resend enviado para ${targetEmail}`,
+            message: `E-mail de teste enviado para ${targetEmail}`,
             detail: `Email ID: ${result.emailId ?? 'n/a'}`,
           });
           sendOk(res, { ...result, to: targetEmail });
@@ -1870,8 +1885,8 @@ export async function handleV1Route(
           if (!isResendConfigured()) {
             throw new ApiError(
               503,
-              'RESEND_NOT_CONFIGURED',
-              'Configure RESEND_API_KEY nas variáveis de ambiente do servidor para disparar comunicados por e-mail.',
+              'EMAIL_NOT_CONFIGURED',
+              'O envio de e-mails externos está desativado nesta instância do Google AI Studio.',
             );
           }
 

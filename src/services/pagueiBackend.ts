@@ -39,7 +39,7 @@ import {
 import { getDefaultAuthorizedDomains, getDefaultWebhookUrl } from './paymentGateway';
 
 export const BACKEND_ENV = {
-  adminEmail: import.meta.env.VITE_ADMIN_EMAIL ?? '',
+  adminEmail: '',
   apiBaseUrl: import.meta.env.VITE_API_BASE_URL ?? '',
   engine: 'neon-postgresql',
 };
@@ -496,7 +496,7 @@ function createFallbackProfile(email: string, userName?: string): MerchantProfil
     apiKeyPreview: 'pk_test_••••••••',
     customFeePercent: 0,
     feePayer: 'customer',
-    mcpEndpoint: `${typeof window !== 'undefined' ? window.location.origin : 'https://pagueiao.vercel.app'}/api/mcp`,
+    mcpEndpoint: `${typeof window !== 'undefined' ? window.location.origin : 'https://paguei.ao'}/api/mcp`,
     checkoutUrl: buildPaymentPageUrl(slug),
     webhookUrl: '',
     province: 'Luanda',
@@ -567,7 +567,7 @@ function mapMeToProfile(me: MeResponse): MerchantProfile {
     apiKeyPreview: 'Gerido no Portal de Desenvolvedores',
     customFeePercent: Number(me.merchantSettings?.customFeePercent ?? 0),
     feePayer: me.merchantSettings?.feePayer === 'merchant' ? 'merchant' : 'customer',
-    mcpEndpoint: `${typeof window !== 'undefined' ? window.location.origin : 'https://pagueiao.vercel.app'}/api/mcp`,
+    mcpEndpoint: `${typeof window !== 'undefined' ? window.location.origin : 'https://paguei.ao'}/api/mcp`,
     checkoutUrl: buildPaymentPageUrl(slug),
     webhookUrl: typeof meta.webhookUrl === 'string' ? meta.webhookUrl : '',
     province: m?.province || p?.province || 'Luanda',
@@ -616,7 +616,17 @@ export const pagueiBackend = {
       const registered = await v1Fetch<{
         user: { id: string; email: string; role: string; emailVerified: boolean };
         verificationRequired: boolean;
+        autoActivated?: boolean;
         verificationToken?: string;
+        provisioned?: {
+          user: { id: string; email: string; role: string; fullName: string; emailVerifiedAt: string };
+          merchant: { id: string; slug: string; businessName: string };
+          developerSetup: {
+            apiKey: { publicKey: string; name: string };
+            oneTimeSecretKey: string;
+          };
+          sessionTokens: { sessionToken: string; refreshToken: string; expiresAt: string };
+        };
       }>('/api/v1/auth/register', {
         method: 'POST',
         body: {
@@ -626,6 +636,31 @@ export const pagueiBackend = {
           password,
         },
       });
+
+      if (registered.autoActivated && registered.provisioned) {
+        const verified = registered.provisioned;
+        if (verified.sessionTokens?.sessionToken) {
+          setMemorySessionBearer(verified.sessionTokens.sessionToken);
+        }
+        if (verified.developerSetup?.oneTimeSecretKey) {
+          lastProvisionedOneTimeKey = {
+            publicKey: verified.developerSetup.apiKey.publicKey,
+            oneTimeSecretKey: verified.developerSetup.oneTimeSecretKey,
+            keyName: verified.developerSetup.apiKey.name,
+          };
+        }
+        const session: AuthSession = {
+          accessToken: verified.sessionTokens.sessionToken,
+          user: {
+            id: verified.user.id,
+            email: verified.user.email,
+            role: 'merchant',
+            createdAt: verified.user.emailVerifiedAt,
+          },
+        };
+        cachedMerchantSession = session;
+        return session;
+      }
 
       if (!registered.verificationToken) {
         throw new Error(`EMAIL_VERIFICATION_REQUIRED:${normalized}`);
@@ -1082,7 +1117,7 @@ export const pagueiBackend = {
     },
 
     async getEmailStatus(): Promise<{
-      provider: 'resend';
+      provider: 'resend' | 'disabled';
       configured: boolean;
       fromEmail: string;
       replyTo: string;

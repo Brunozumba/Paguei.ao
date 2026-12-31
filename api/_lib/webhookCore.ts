@@ -183,7 +183,7 @@ export async function handlePaymentWebhook(
     res.status(503).json({
       received: false,
       error: 'WEBHOOK_SECRET_NOT_CONFIGURED',
-      message: 'Configure MOMENU_API_KEY_WEBHOOK_SECRET no servidor.',
+      message: 'Configure MOMENU_WEBHOOK_SECRET (ou MOMENU_API_KEY_WEBHOOK_SECRET) no servidor.',
     });
     return;
   }

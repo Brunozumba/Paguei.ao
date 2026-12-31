@@ -53,25 +53,12 @@ export function resolveDirectDatabaseUrl(): string {
 
 export function getEnvConfig() {
   const isProd = process.env.NODE_ENV === 'production';
-  const requiresProductionSecrets = process.env.VERCEL_ENV
-    ? process.env.VERCEL_ENV === 'production'
-    : isProd;
-  if (requiresProductionSecrets) {
+  if (isProd) {
+    // Minimal Google AI Studio + Neon setup: only DATABASE_URL is strictly required to boot.
+    // DIRECT_URL falls back automatically to DATABASE_URL, scoped crypto secrets derive
+    // from SESSION_SECRET (or DATABASE_URL), and payment keys stay optional until added.
     const required: Array<[string, string]> = [
       ['DATABASE_URL', resolveDatabaseUrl()],
-      [
-        'DIRECT_URL (or DATABASE_URL_UNPOOLED)',
-        process.env.DATABASE_URL_UNPOOLED || process.env.DIRECT_URL || process.env.POSTGRES_URL_NON_POOLING || '',
-      ],
-      ['SESSION_SECRET', process.env.SESSION_SECRET || process.env.AUTH_SESSION_SECRET || ''],
-      ['API_KEY_PEPPER', process.env.API_KEY_PEPPER || ''],
-      ['ENCRYPTION_KEY', process.env.ENCRYPTION_KEY || process.env.WEBHOOK_ENCRYPTION_KEY || ''],
-      ['OAUTH_TOKEN_SECRET', process.env.OAUTH_TOKEN_SECRET || process.env.OAUTH_JWT_SECRET || ''],
-      ['WEBHOOK_SIGNING_SECRET', process.env.WEBHOOK_SIGNING_SECRET || process.env.PAGUEI_WEBHOOK_SECRET || ''],
-      ['MOMENU_API_KEY', process.env.MOMENU_API_KEY || process.env.PAYMENT_GATEWAY_API_KEY || ''],
-      ['MOMENU_WEBHOOK_SECRET', process.env.MOMENU_API_KEY_WEBHOOK_SECRET || process.env.MOMENU_WEBHOOK_SECRET || process.env.PAYMENT_WEBHOOK_SECRET || ''],
-      ['RESEND_API_KEY', process.env.RESEND_API_KEY || ''],
-      ['RESEND_FROM_EMAIL', process.env.RESEND_FROM_EMAIL || ''],
     ];
     const missing = required.filter(([, value]) => !value.trim()).map(([name]) => name);
     if (missing.length > 0) {
@@ -80,11 +67,8 @@ export function getEnvConfig() {
   }
   const appUrl = (
     process.env.APP_URL ||
-    (process.env.VERCEL_PROJECT_PRODUCTION_URL
-      ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`
-      : '') ||
-    (process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : '') ||
-    'https://pagueiao.vercel.app'
+    process.env.BETTER_AUTH_URL ||
+    'https://paguei.ao'
   )
     .trim()
     .replace(/\/+$/, '');
@@ -137,7 +121,6 @@ export function getEnvConfig() {
     adminBootstrapEmail: (
       process.env.ADMIN_BOOTSTRAP_EMAIL ||
       process.env.PAGUEI_ADMIN_BOOTSTRAP_EMAIL ||
-      process.env.VITE_ADMIN_EMAIL ||
       ''
     )
       .trim()

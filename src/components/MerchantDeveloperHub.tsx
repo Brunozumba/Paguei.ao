@@ -125,10 +125,10 @@ export function MerchantDeveloperHub({
       return profile.authorizedDomains;
     }
     const host = typeof window !== 'undefined' ? window.location.host : 'minhaloja.ao';
-    return [host, 'pagueiao.vercel.app'];
+    return [host, 'paguei.ao'];
   }, [profile.authorizedDomains]);
 
-  const prodOrigin = 'https://pagueiao.vercel.app';
+  const prodOrigin = typeof window !== 'undefined' ? window.location.origin : 'https://paguei.ao';
   const activePrimaryKeyObj = apiKeys.find((k) => k.active) ?? apiKeys[0];
   const activeApiKey = activePrimaryKeyObj?.key ?? profile.apiKeyPreview;
   const activeCustomFee = activePrimaryKeyObj?.customFeePercent ?? profile.customFeePercent ?? 0;

@@ -27,7 +27,13 @@ export interface ApiResponse {
   setHeader?: (name: string, value: string) => void;
 }
 
-export const PAYMENT_GATEWAY_BASE_URL = 'https://api.momenu.online';
+export const PAYMENT_GATEWAY_BASE_URL = (
+  process.env.MOMENU_API_BASE_URL ||
+  process.env.MOMENU_BASE_URL ||
+  'https://api.momenu.online'
+)
+  .trim()
+  .replace(/\/+$/, '');
 
 export function getPaymentApiKey(): string {
   // Prefer the dedicated API key created for PAGUEI! in the MoMenu dashboard.
@@ -70,9 +76,9 @@ export function isOriginAllowed(
     }
 
     const runtimeSelfHosts = [
-      process.env.VERCEL_URL,
       process.env.APP_URL,
-      'https://pagueiao.vercel.app',
+      process.env.BETTER_AUTH_URL,
+      'https://paguei.ao',
     ]
       .map((val) => {
         if (!val) return '';

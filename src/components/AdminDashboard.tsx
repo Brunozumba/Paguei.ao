@@ -928,7 +928,7 @@ export function AdminDashboard({
               rel="noopener noreferrer"
               className="text-[#0284C7] dark:text-[#7DD3FC] hover:underline truncate"
             >
-              pagueiao.vercel.app
+              {typeof window !== 'undefined' ? window.location.host : 'paguei.ao'}
             </a>
           </div>
         </header>
@@ -1233,10 +1233,10 @@ export function AdminDashboard({
                   <div className="shrink-0">
                     <div className="flex items-center gap-1.5 text-xs font-semibold text-[#0284C7] dark:text-[#7DD3FC]">
                       <Globe className="w-4 h-4" aria-hidden="true" />
-                      <span>Domínios Autorizados (Vercel &amp; Produção)</span>
+                      <span>Domínios Autorizados (AI Studio &amp; Produção)</span>
                     </div>
                     <p className="text-[11px] text-zinc-500 mt-0.5">
-                      Domínio principal ativo: <span className="font-mono">pagueiao.vercel.app</span>
+                      Domínio principal ativo: <span className="font-mono">paguei.ao</span>
                     </p>
                   </div>
 
@@ -1245,7 +1245,7 @@ export function AdminDashboard({
                       type="text"
                       value={newDomainInput}
                       onChange={(e) => setNewDomainInput(e.target.value)}
-                      placeholder="ex: pagueiao.vercel.app"
+                      placeholder="ex: paguei.ao"
                       className="flex-1 min-h-[38px] px-3 py-1.5 text-xs font-mono bg-[#F8FAFC] dark:bg-[#0A0A0C] border border-zinc-300 dark:border-zinc-700 rounded-xl"
                     />
                     <button
