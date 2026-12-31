@@ -1118,9 +1118,9 @@ export async function adminCreateMerchantRecord(params: {
   }
 
   const requestedStatus = params.status || 'Pendente KYC';
-  const hasValidBi = /^\\d{14}$/.test((params.biNumber || '').replace(/[^0-9]/g, ''));
-  const hasValidIban = /^AO\\d{23}$/.test((params.iban || '').replace(/\\s/g, '').toUpperCase());
-  const hasValidPhone = /^9\\d{8}$/.test((params.expressPhone || '').replace(/\\D/g, ''));
+  const hasValidBi = /^[A-Z0-9]{8,20}$/i.test((params.biNumber || '').trim());
+  const hasValidIban = /^AO\d{23}$/.test((params.iban || '').replace(/\s/g, '').toUpperCase());
+  const hasValidPhone = /^9\d{8}$/.test((params.expressPhone || '').replace(/\D/g, ''));
   if (requestedStatus === 'Ativo' && (!hasValidBi || !hasValidIban || !hasValidPhone)) {
     throw new ApiError(
       422,
