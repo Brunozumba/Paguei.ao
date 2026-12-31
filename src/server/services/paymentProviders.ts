@@ -1,4 +1,5 @@
 import { getEnvConfig } from '../config/env.ts';
+import { ApiGradePaymentProviderAdapter } from './apiGradePaymentClient.ts';
 import { generateId } from '../lib/crypto.ts';
 
 // ============================================================================
@@ -37,6 +38,7 @@ export interface ProviderCreatePaymentResult {
   splitStatus?: 'pending' | 'processing' | 'completed' | 'partial' | 'failed';
   failureCode?: string;
   failureMessage?: string;
+  providerMetadata?: Record<string, unknown>;
 }
 
 export interface ProviderStatusResult {
@@ -319,6 +321,7 @@ export class MoMenuProviderAdapter implements PaymentProviderAdapter {
   }
 }
 
+/** Every real and Sandbox payment is routed through ApiGrade. Provider credentials stay in ApiGrade only. */
 export function getPaymentAdapterForEnvironment(environment: 'test' | 'live'): PaymentProviderAdapter {
-  return environment === 'live' ? new MoMenuProviderAdapter() : new SandboxProviderAdapter();
+  return new ApiGradePaymentProviderAdapter(environment);
 }
