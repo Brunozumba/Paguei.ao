@@ -196,13 +196,12 @@ test('IZI Pay adapter creates a dynamic Multicaixa reference without confusing i
   };
   const adapter = new IziPayProviderAdapter(iziConfig(), fetcher);
   const result = await adapter.createPayment({ ...paymentInput, methodCode: 'bank_reference' });
-  assert.equal(paymentPayload.paymentType, 'PPR');
-  assert.equal(paymentPayload.reference, undefined);
-  assert.equal(paymentPayload.metadata.referenceType, 'Dynamic');
-  assert.equal(paymentPayload.metadata.custom.pagueiReference, 'PG-TEST-001');
+  assert.equal(paymentPayload.referenceType, 'Dynamic');
+  assert.match(paymentPayload.reference, /^\\d{9,15}$/);
+  assert.equal(paymentPayload.customMetadata.pagueiReference, 'PG-TEST-001');
   assert.equal(result.status, 'pending');
   assert.equal(result.entityCode, '10142');
-  assert.equal(result.atmReferenceNumber, '123456789');
+  assert.equal(result.atmReferenceNumber, paymentPayload.reference);
   assert.notEqual(result.status, 'succeeded');
 });
 
