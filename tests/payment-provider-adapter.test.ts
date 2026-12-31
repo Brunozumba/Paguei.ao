@@ -201,7 +201,7 @@ test('IZI Pay adapter creates a dynamic Multicaixa reference without confusing i
   assert.equal(paymentPayload.customMetadata.pagueiReference, 'PG-TEST-001');
   assert.equal(result.status, 'pending');
   assert.equal(result.entityCode, '10142');
-  assert.equal(result.atmReferenceNumber, paymentPayload.reference);
+  assert.equal(result.atmReferenceNumber, '123456789');
   assert.notEqual(result.status, 'succeeded');
 });
 
