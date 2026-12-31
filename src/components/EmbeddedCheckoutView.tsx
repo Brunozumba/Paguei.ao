@@ -38,6 +38,8 @@ interface EmbeddedCheckoutViewProps {
   merchantIban?: string;
   merchantBi?: string;
   merchantExpress?: string;
+  publicCheckoutToken?: string;
+  paymentLinkSlug?: string;
   productName: string;
   description?: string;
   amount: number;
@@ -117,6 +119,8 @@ export function EmbeddedCheckoutView({
   merchantIban,
   merchantBi,
   merchantExpress,
+  publicCheckoutToken,
+  paymentLinkSlug,
   productName,
   description,
   amount,
@@ -245,6 +249,8 @@ export function EmbeddedCheckoutView({
         merchantName,
         merchantIban,
         merchantBiOrNif: merchantBi,
+        publicCheckoutToken,
+        paymentLinkSlug,
         feePercent,
         merchantCustomFeePercent: customFeePercent,
         feePayer,
