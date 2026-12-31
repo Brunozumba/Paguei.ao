@@ -121,11 +121,17 @@ export function getEnvConfig() {
     adminBootstrapEmail: (
       process.env.ADMIN_BOOTSTRAP_EMAIL ||
       process.env.PAGUEI_ADMIN_BOOTSTRAP_EMAIL ||
+      process.env.ADMIN_EMAIL ||
       ''
     )
       .trim()
       .toLowerCase(),
-    adminBootstrapPasscode: (process.env.ADMIN_BOOTSTRAP_PASSCODE || '').trim(),
+    adminBootstrapPasscode: (
+      process.env.ADMIN_BOOTSTRAP_PASSCODE ||
+      process.env.ADMIN_BOOTSTRAP_PASSWORD ||
+      process.env.ADMIN_PASSWORD ||
+      ''
+    ).trim(),
     betterAuthSecret: (process.env.BETTER_AUTH_SECRET || '').trim(),
     betterAuthUrl: (process.env.BETTER_AUTH_URL || '').trim().replace(/\/+$/, ''),
   };
