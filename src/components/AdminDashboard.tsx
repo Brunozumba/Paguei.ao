@@ -349,7 +349,7 @@ export function AdminDashboard({
     iban: '',
     expressPhone: '',
     province: 'Luanda',
-    status: 'Ativo' as MerchantAccountStatus,
+    status: 'Pendente KYC' as MerchantAccountStatus,
   });
 
   // Transactions filter (100% read-only, automatic webhook refresh)
@@ -713,9 +713,9 @@ export function AdminDashboard({
       await onCreateMerchant({
         businessName: newUserForm.businessName.trim(),
         email: newUserForm.email.trim().toLowerCase(),
-        biNumber: newUserForm.biNumber.trim() || 'Por preencher',
-        iban: newUserForm.iban.trim() || 'Por preencher',
-        expressPhone: newUserForm.expressPhone.trim() || '923 000 000',
+        biNumber: newUserForm.biNumber.trim(),
+        iban: newUserForm.iban.trim(),
+        expressPhone: newUserForm.expressPhone.trim(),
         province: newUserForm.province,
         status: newUserForm.status,
         authorizedDomains: [],
@@ -727,7 +727,7 @@ export function AdminDashboard({
         iban: '',
         expressPhone: '',
         province: 'Luanda',
-        status: 'Ativo',
+        status: 'Pendente KYC',
       });
       setShowCreateUser(false);
       onNotify('Utilizador criado', 'O registo foi confirmado pelo servidor e já está disponível na lista.', 'success');

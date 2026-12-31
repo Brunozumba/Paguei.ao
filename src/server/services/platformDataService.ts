@@ -1117,7 +1117,18 @@ export async function adminCreateMerchantRecord(params: {
     });
   }
 
-  const mapped = mapUiStatusToApproval(params.status || 'Ativo');
+  const requestedStatus = params.status || 'Pendente KYC';
+  const hasValidBi = /^[A-Z0-9]{8,20}$/i.test((params.biNumber || '').trim());
+  const hasValidIban = /^AO\d{23}$/.test((params.iban || '').replace(/\s/g, '').toUpperCase());
+  const hasValidPhone = /^9\d{8}$/.test((params.expressPhone || '').replace(/\D/g, ''));
+  if (requestedStatus === 'Ativo' && (!hasValidBi || !hasValidIban || !hasValidPhone)) {
+    throw new ApiError(
+      422,
+      'MERCHANT_KYC_INCOMPLETE',
+      'Não é possível activar pagamentos reais: BI, IBAN angolano e telefone Multicaixa Express válidos são obrigatórios.',
+    );
+  }
+  const mapped = mapUiStatusToApproval(requestedStatus);
   const slug = `${slugifySafe(params.businessName)}-${Math.floor(1000 + Math.random() * 8999)}`;
   const merchant: MerchantRecord = {
     id: generateId('mrc'),
@@ -1126,11 +1137,11 @@ export async function adminCreateMerchantRecord(params: {
     businessName: params.businessName.trim().slice(0, 120),
     contactEmail: email,
     accountMode: 'Particular (BI)',
-    biNumber: params.biNumber || '',
-    bankName: params.bankName || 'BAI - Banco Angolano de Investimentos',
+    biNumber: params.biNumber?.trim() || '',
+    bankName: params.bankName?.trim() || '',
     accountHolder: params.businessName.trim().slice(0, 120),
-    iban: params.iban || '',
-    expressPhone: params.expressPhone || '',
+    iban: params.iban?.replace(/\\s/g, '').toUpperCase() || '',
+    expressPhone: params.expressPhone?.replace(/\\D/g, '') || '',
     province: params.province || 'Luanda',
     approvalStatus: mapped.approvalStatus,
     livePaymentsEnabled: mapped.livePaymentsEnabled,
