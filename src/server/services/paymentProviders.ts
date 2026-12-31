@@ -308,7 +308,7 @@ export class IziPayProviderAdapter implements PaymentProviderAdapter {
             expiryDate: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString(),
             description: input.productName,
             customerName: input.customerName,
-            customerTelephone: phone,
+            customerTelephone: phone ? `+244${phone}` : undefined,
             documentNumber: input.customerNif,
             customMetadata: custom,
           }
@@ -317,6 +317,7 @@ export class IziPayProviderAdapter implements PaymentProviderAdapter {
             reference: input.reference,
             amount: input.amountAoa,
             currency: 'AOA',
+            idempotencyKey: input.idempotencyKey,
             metadata: {
               paymentMethod: 'onetimepurchase',
               phoneNumber: phone,
