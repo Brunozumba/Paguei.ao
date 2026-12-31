@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import { getEnvConfig } from '../src/server/config/env.ts';
 import {
   HttpJsonPaymentProviderAdapter,
+  IziPayProviderAdapter,
+  clearIziPayTokenCacheForTests,
   type ProviderCreatePaymentInput,
 } from '../src/server/services/paymentProviders.ts';
 
@@ -119,4 +121,126 @@ test('generic provider never claims that unsupported split or refund operations 
   assert.equal(adapter.supportsRefunds, false);
   assert.equal((await adapter.cancelPayment('tx-1')).ok, false);
   assert.equal((await adapter.refundPayment('tx-1', 1000)).supported, false);
+});
+
+function iziConfig(overrides: Record<string, unknown> = {}) {
+  return {
+    ...config(),
+    paymentProviderCode: 'izi_pay',
+    iziPayBaseUrl: 'https://pay-sandbox.izipay.ao',
+    iziPayClientId: 'sandbox-client-id',
+    iziPayClientSecret: 'sandbox-client-secret',
+    iziPayScope: 'izi-api',
+    iziPayWebhookSecret: 'sandbox-webhook-secret',
+    ...overrides,
+  } as ReturnType<typeof getEnvConfig>;
+}
+
+test('IZI Pay adapter authenticates with OAuth client credentials and creates an MCX one-time purchase', async () => {
+  clearIziPayTokenCacheForTests();
+  const calls: Array<{ url: string; init?: RequestInit }> = [];
+  const fetcher: typeof fetch = async (url, init) => {
+    calls.push({ url: String(url), init });
+    if (String(url).endsWith('/connect/token')) {
+      return new Response(JSON.stringify({ access_token: 'sandbox-access-token', expires_in: 3600 }), { status: 200 });
+    }
+    return new Response(JSON.stringify({
+      id: 'provider-id-1',
+      internalId: 'internal-id-1',
+      providerId: 'emis-id-1',
+      reference: 'PG-TEST-001',
+      status: 'Pending',
+    }), { status: 201 });
+  };
+  const adapter = new IziPayProviderAdapter(iziConfig(), fetcher);
+  const result = await adapter.createPayment(paymentInput);
+
+  assert.equal(calls.length, 2);
+  assert.equal(calls[0].url, 'https://pay-sandbox.izipay.ao/connect/token');
+  assert.match(String(calls[0].init?.body), /grant_type=client_credentials/);
+  assert.match(String(calls[0].init?.body), /client_id=sandbox-client-id/);
+  assert.equal(calls[1].url, 'https://pay-sandbox.izipay.ao/api/payments');
+  assert.equal((calls[1].init?.headers as Record<string, string>).Authorization, 'Bearer sandbox-access-token');
+  const payload = JSON.parse(String(calls[1].init?.body));
+  assert.equal(payload.paymentType, 'GPO');
+  assert.equal(payload.currency, 'AOA');
+  assert.equal(payload.reference, 'PG-TEST-001');
+  assert.equal(payload.metadata.paymentMethod, 'onetimepurchase');
+  assert.equal(payload.metadata.phoneNumber, '923456789');
+  assert.equal(payload.metadata.idempotencyKey, 'idem-test-001');
+  assert.equal(payload.metadata.custom.pagueiReference, 'PG-TEST-001');
+  assert.equal(result.ok, true);
+  assert.equal(result.providerCode, 'izi_pay');
+  assert.equal(result.providerTransactionId, 'internal-id-1');
+  assert.equal(result.status, 'pending');
+  assert.equal(result.splitConfirmedByProvider, false);
+});
+
+test('IZI Pay adapter creates a dynamic Multicaixa reference without confusing it with a paid transaction', async () => {
+  clearIziPayTokenCacheForTests();
+  let paymentPayload: Record<string, any> = {};
+  const fetcher: typeof fetch = async (url, init) => {
+    if (String(url).endsWith('/connect/token')) {
+      return new Response(JSON.stringify({ access_token: 'ppr-token', expires_in: 3600 }), { status: 200 });
+    }
+    paymentPayload = JSON.parse(String(init?.body));
+    return new Response(JSON.stringify({
+      id: 'reference-record-id',
+      entity: '10142',
+      reference: '123456789',
+      status: 'Pending',
+    }), { status: 201 });
+  };
+  const adapter = new IziPayProviderAdapter(iziConfig(), fetcher);
+  const result = await adapter.createPayment({ ...paymentInput, methodCode: 'bank_reference' });
+  assert.equal(paymentPayload.paymentType, 'PPR');
+  assert.equal(paymentPayload.reference, undefined);
+  assert.equal(paymentPayload.metadata.referenceType, 'Dynamic');
+  assert.equal(paymentPayload.metadata.custom.pagueiReference, 'PG-TEST-001');
+  assert.equal(result.status, 'pending');
+  assert.equal(result.entityCode, '10142');
+  assert.equal(result.atmReferenceNumber, '123456789');
+  assert.notEqual(result.status, 'succeeded');
+});
+
+test('IZI Pay only marks a payment completed when the provider status is Completed', async () => {
+  clearIziPayTokenCacheForTests();
+  const fetcher: typeof fetch = async (url) => String(url).endsWith('/connect/token')
+    ? new Response(JSON.stringify({ access_token: 'completed-token', expires_in: 3600 }), { status: 200 })
+    : new Response(JSON.stringify({ id: 'id-2', internalId: 'internal-2', status: 'Completed' }), { status: 201 });
+  const adapter = new IziPayProviderAdapter(iziConfig(), fetcher);
+  const result = await adapter.createPayment(paymentInput);
+  assert.equal(result.status, 'succeeded');
+});
+
+test('IZI Pay network failures remain pending to prevent duplicate payment attempts', async () => {
+  clearIziPayTokenCacheForTests();
+  const fetcher: typeof fetch = async (url) => {
+    if (String(url).endsWith('/connect/token')) {
+      return new Response(JSON.stringify({ access_token: 'timeout-token', expires_in: 3600 }), { status: 200 });
+    }
+    throw new Error('simulated timeout');
+  };
+  const adapter = new IziPayProviderAdapter(iziConfig(), fetcher);
+  const result = await adapter.createPayment(paymentInput);
+  assert.equal(result.ok, false);
+  assert.equal(result.status, 'pending');
+  assert.equal(result.failureCode, 'PROVIDER_RESULT_UNKNOWN');
+});
+
+test('IZI Pay status lookup uses the stored payment identifier and maps Completed', async () => {
+  clearIziPayTokenCacheForTests();
+  const urls: string[] = [];
+  const fetcher: typeof fetch = async (url) => {
+    urls.push(String(url));
+    if (String(url).endsWith('/connect/token')) {
+      return new Response(JSON.stringify({ access_token: 'status-token', expires_in: 3600 }), { status: 200 });
+    }
+    return new Response(JSON.stringify({ internalId: 'internal-lookup-id', status: 'Completed' }), { status: 200 });
+  };
+  const adapter = new IziPayProviderAdapter(iziConfig(), fetcher);
+  const result = await adapter.getPayment('internal-lookup-id');
+  assert.equal(urls[1], 'https://pay-sandbox.izipay.ao/api/payments/internal-lookup-id');
+  assert.equal(result.ok, true);
+  assert.equal(result.status, 'succeeded');
 });
