@@ -221,6 +221,7 @@ export async function createPayment(params: {
     metadata: {
       ...(params.metadata ?? {}),
       splitConfirmedByProvider: providerRes.splitConfirmedByProvider,
+      ...(providerRes.providerMetadata ?? {}),
     },
     createdAt: now,
     updatedAt: now,
@@ -436,6 +437,8 @@ export async function listPayments(params: {
   };
 }
 
+const apiGradeStatusProbeAt = new Map<string, number>();
+
 export async function getPaymentById(merchantId: string, paymentId: string): Promise<PaymentRecord> {
   const db = getDb();
   if (!db && process.env.NODE_ENV === 'production') {
@@ -455,6 +458,37 @@ export async function getPaymentById(merchantId: string, paymentId: string): Pro
   }
   if (!found) {
     throw new ApiError(404, 'PAYMENT_NOT_FOUND', 'Pagamento não encontrado.');
+  }
+
+  // Reconcile pending ApiGrade operations automatically when the dashboard checks status.
+  if (found.providerCode === 'apigrade' && found.status === 'pending' && found.providerTransactionId) {
+    const lastProbe = apiGradeStatusProbeAt.get(found.id) || 0;
+    if (Date.now() - lastProbe >= 10000) {
+      apiGradeStatusProbeAt.set(found.id, Date.now());
+      try {
+        const adapter = getPaymentAdapterForEnvironment(found.environment === 'live' ? 'live' : 'test');
+        const status = await adapter.getPayment(found.providerTransactionId);
+        if (status.ok && ['succeeded', 'failed', 'cancelled'].includes(status.status)) {
+          await reconcilePaymentFromProviderWebhook({
+            reference: found.reference,
+            providerTransactionId: found.providerTransactionId,
+            amountAoa: found.amountAoa,
+            status: status.status === 'succeeded' ? 'succeeded' : 'failed',
+            invoiceUrl: status.invoiceUrl,
+          });
+          if (db) {
+            const rows = await db.select().from(schema.payments)
+              .where(and(eq(schema.payments.id, paymentId), eq(schema.payments.merchantId, merchantId)))
+              .limit(1);
+            if (rows[0]) return rows[0];
+          }
+          const memoryPayment = getMemoryStore().payments.get(paymentId);
+          if (memoryPayment) return memoryPayment;
+        }
+      } catch {
+        // A failed status check never changes a pending operation to failed.
+      }
+    }
   }
   return found;
 }
@@ -626,6 +660,7 @@ export async function reconcilePaymentFromProviderWebhook(params: {
   reference?: string;
   providerTransactionId?: string;
   status: 'succeeded' | 'failed';
+  amountAoa?: number;
   invoiceUrl?: string;
   splitStatus?: 'pending' | 'processing' | 'completed' | 'partial' | 'failed';
 }): Promise<{ matched: boolean; paymentId?: string; merchantId?: string }> {
@@ -665,8 +700,11 @@ export async function reconcilePaymentFromProviderWebhook(params: {
   }
 
   if (!payment) return { matched: false };
+  if (params.amountAoa !== undefined && (!Number.isFinite(params.amountAoa) || Math.round(params.amountAoa) !== payment.amountAoa)) {
+    throw new ApiError(409, 'WEBHOOK_AMOUNT_MISMATCH', 'O montante recebido do APIGrade não corresponde ao pagamento registado no Paguei.');
+  }
 
-  // MoMenu sends payment.confirmed and invoice.created as separate events.
+  // Provider callbacks may be delivered more than once. Do not repeat side effects.
   // Do not repeat ledger, merchant webhook or email side effects for the same final state.
   if (payment.status === params.status || (payment.status === 'succeeded' && params.status === 'failed')) {
     if (params.invoiceUrl && params.invoiceUrl !== payment.invoiceUrl) {

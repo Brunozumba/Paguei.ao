@@ -114,6 +114,7 @@ import {
   createPayment,
   getMerchantBalanceAndSettlements,
   getPaymentById,
+  findPaymentByReferenceOrProviderId,
   getTransactionById,
   listPayments,
   listTransactions,
@@ -139,6 +140,7 @@ import {
   updateMerchantApiGradeIntegration,
 } from '../services/apiGradeConnectService.ts';
 import { enforceRateLimit } from '../services/rateLimitService.ts';
+import { createPublicCheckoutToken, verifyPublicCheckoutToken } from '../services/publicCheckoutTokens.ts';
 import {
   createWebhookEndpoint,
   deleteWebhookEndpoint,
@@ -736,6 +738,202 @@ export async function handleV1Route(
         return;
       }
 
+      if (sub1 === 'checkout-tokens' && method === 'POST') {
+        const ctx = await resolveAuthContext(req, {
+          allowApiKey: true,
+          allowOAuth: true,
+          requiredPermission: 'checkouts:create',
+          requireMerchant: true,
+        });
+        const body = parseBody(z.object({
+          productName: z.string().min(2).max(120),
+          amountAoa: z.coerce.number().int().min(2500).max(50_000_000),
+          allowCustomAmount: z.boolean().optional(),
+          customFeePercent: z.coerce.number().min(0).max(20).optional(),
+          feePayer: z.enum(['customer', 'merchant']).optional(),
+          enabledMethods: z.array(z.enum(['mcx', 'reference'])).min(1).max(2).optional(),
+          environment: z.enum(['test', 'live']).optional(),
+          ttlDays: z.coerce.number().int().min(1).max(3650).optional(),
+        }), req.body);
+        const environment = resolveRequestedEnvironment(ctx, body.environment);
+        const created = createPublicCheckoutToken({
+          merchantId: ctx.merchant!.id,
+          productName: body.productName,
+          amountAoa: body.amountAoa,
+          allowCustomAmount: body.allowCustomAmount,
+          customFeePercent: body.customFeePercent,
+          feePayer: body.feePayer,
+          enabledMethods: body.enabledMethods,
+          environment,
+          ttlDays: body.ttlDays ?? 365,
+        });
+        sendOk(res, {
+          token: created.token,
+          expiresAt: new Date(created.payload.expiresAt * 1000).toISOString(),
+          environment,
+        }, 201);
+        return;
+      }
+
+      if (sub1 === 'payments' && sub2 === 'status' && method === 'POST') {
+        const body = parseBody(z.object({
+          reference: z.string().min(2).max(80),
+          checkoutToken: z.string().min(20).max(8192).optional(),
+          paymentLinkSlug: z.string().min(2).max(100).optional(),
+        }).refine((value) => Boolean(value.checkoutToken) !== Boolean(value.paymentLinkSlug), {
+          message: 'Envie exactamente um checkoutToken ou paymentLinkSlug.',
+        }), req.body);
+        let merchantId = '';
+        let rateKey = '';
+        if (body.checkoutToken) {
+          const token = verifyPublicCheckoutToken(body.checkoutToken);
+          if (!token) throw new ApiError(401, 'PUBLIC_CHECKOUT_TOKEN_INVALID', 'O link de checkout é inválido ou expirou.');
+          merchantId = token.merchantId;
+          rateKey = token.tokenId;
+        } else {
+          const link = await findPublicPaymentLinkBySlug(body.paymentLinkSlug!);
+          if (!link) throw new ApiError(404, 'PAYMENT_LINK_NOT_FOUND', 'Link de pagamento não encontrado.');
+          merchantId = String(link.merchantId || '');
+          rateKey = body.paymentLinkSlug!;
+        }
+        const merchant = merchantId ? await repo.findMerchantById(merchantId) : null;
+        if (!merchant || merchant.suspensionReason) {
+          throw new ApiError(404, 'PUBLIC_CHECKOUT_MERCHANT_UNAVAILABLE', 'Este checkout já não está disponível.');
+        }
+        enforceRateLimit({
+          scopeKey: `public-payment-status:${rateKey}:${ip}`,
+          maxRequests: 60,
+          windowMs: 60_000,
+          ipAddress: ip,
+        });
+        const stored = await findPaymentByReferenceOrProviderId({ reference: body.reference });
+        if (!stored || stored.merchantId !== merchantId) {
+          throw new ApiError(404, 'PAYMENT_NOT_FOUND', 'Pagamento não encontrado.');
+        }
+        const payment = await getPaymentById(merchantId, stored.id);
+        sendOk(res, { payment });
+        return;
+      }
+
+      if (sub1 === 'payments' && method === 'POST') {
+        const body = parseBody(z.object({
+          checkoutToken: z.string().min(20).max(8192),
+          amountAoa: z.coerce.number().int().min(2500).max(50_000_000),
+          methodCode: z.enum(['mcx_express', 'bank_reference']),
+          customerPhone: z.string().min(9).max(24),
+          customerName: z.string().max(120).optional(),
+          reference: z.string().max(80).optional(),
+        }), req.body);
+        const token = verifyPublicCheckoutToken(body.checkoutToken);
+        if (!token) throw new ApiError(401, 'PUBLIC_CHECKOUT_TOKEN_INVALID', 'O link de checkout é inválido ou expirou.');
+        const merchant = await repo.findMerchantById(token.merchantId);
+        if (!merchant || merchant.suspensionReason) {
+          throw new ApiError(404, 'PUBLIC_CHECKOUT_MERCHANT_UNAVAILABLE', 'Este checkout já não está disponível.');
+        }
+        if (token.environment === 'live' && (merchant.approvalStatus !== 'approved' || !merchant.livePaymentsEnabled)) {
+          throw new ApiError(403, 'PUBLIC_CHECKOUT_NOT_ACTIVE', 'A conta ainda não está autorizada a receber pagamentos reais.');
+        }
+        if (token.environment === 'test' && !merchant.sandboxEnabled) {
+          throw new ApiError(403, 'PUBLIC_CHECKOUT_SANDBOX_DISABLED', 'O ambiente Sandbox deste comerciante está desactivado.');
+        }
+        const methodCode = body.methodCode;
+        const methodKey = methodCode === 'mcx_express' ? 'mcx' : 'reference';
+        if (!token.enabledMethods.includes(methodKey)) {
+          throw new ApiError(400, 'PAYMENT_METHOD_NOT_ALLOWED', 'Este método de pagamento não está activo neste checkout.');
+        }
+        const baseAmount = token.allowCustomAmount ? body.amountAoa : token.amountAoa;
+        if (!token.allowCustomAmount && body.amountAoa !== token.amountAoa) {
+          throw new ApiError(400, 'CHECKOUT_AMOUNT_MISMATCH', 'O valor enviado não corresponde ao preço definido pelo comerciante.');
+        }
+        const customFee = token.feePayer === 'customer'
+          ? Math.round(baseAmount * token.customFeePercent / 100)
+          : 0;
+        const idempotencyKey = getHeader(req, 'idempotency-key');
+        if (!idempotencyKey || idempotencyKey.length > 200) {
+          throw new ApiError(400, 'IDEMPOTENCY_KEY_REQUIRED', 'Envie Idempotency-Key para impedir cobranças duplicadas.');
+        }
+        enforceRateLimit({
+          scopeKey: `public-checkout:${token.tokenId}:${ip}`,
+          maxRequests: 30,
+          windowMs: 60_000,
+          ipAddress: ip,
+        });
+        const created = await createPayment({
+          merchant,
+          environment: token.environment,
+          amountAoa: baseAmount + customFee,
+          methodCode,
+          productName: token.productName,
+          customerPhone: body.customerPhone,
+          customerName: body.customerName,
+          reference: body.reference,
+          idempotencyKey,
+          ipAddress: ip,
+          metadata: { publicCheckoutTokenId: token.tokenId, customFeePercent: token.customFeePercent, feePayer: token.feePayer },
+        });
+        sendOk(res, created, created.replayedFromIdempotency ? 200 : 201);
+        return;
+      }
+
+      if (sub1 === 'payment-links' && sub2 && sub3 === 'payments' && method === 'POST') {
+        const link = await findPublicPaymentLinkBySlug(sub2);
+        if (!link) throw new ApiError(404, 'PAYMENT_LINK_NOT_FOUND', 'Link de pagamento não encontrado.');
+        const merchantId = String(link.merchantId || '');
+        const merchant = merchantId ? await repo.findMerchantById(merchantId) : null;
+        if (!merchant || merchant.suspensionReason) {
+          throw new ApiError(404, 'PAYMENT_LINK_MERCHANT_UNAVAILABLE', 'Este link de pagamento já não está disponível.');
+        }
+        const environment = link.environment === 'live' ? 'live' : 'test';
+        if (environment === 'live' && (merchant.approvalStatus !== 'approved' || !merchant.livePaymentsEnabled)) {
+          throw new ApiError(403, 'PAYMENT_LINK_NOT_ACTIVE', 'A conta ainda não está autorizada a receber pagamentos reais.');
+        }
+        if (environment === 'test' && !merchant.sandboxEnabled) {
+          throw new ApiError(403, 'PAYMENT_LINK_SANDBOX_DISABLED', 'O ambiente Sandbox deste link está desactivado.');
+        }
+        const body = parseBody(z.object({
+          amountAoa: z.coerce.number().int().min(2500).max(50_000_000),
+          methodCode: z.enum(['mcx_express', 'bank_reference']),
+          customerPhone: z.string().min(9).max(24),
+          customerName: z.string().max(120).optional(),
+          reference: z.string().max(80).optional(),
+        }), req.body);
+        const methods = Array.isArray(link.enabledMethods) ? link.enabledMethods : ['mcx', 'reference'];
+        const methodKey = body.methodCode === 'mcx_express' ? 'mcx' : 'reference';
+        if (!methods.includes(methodKey)) throw new ApiError(400, 'PAYMENT_METHOD_NOT_ALLOWED', 'Este método de pagamento não está activo neste link.');
+        const baseAmount = link.allowCustomAmount ? body.amountAoa : Number(link.amount);
+        if (!link.allowCustomAmount && body.amountAoa !== Number(link.amount)) {
+          throw new ApiError(400, 'PAYMENT_LINK_AMOUNT_MISMATCH', 'O valor enviado não corresponde ao preço deste link.');
+        }
+        const customFeePercent = Math.max(0, Math.min(20, Number(link.customFeePercent) || 0));
+        const feePayer = link.feePayer === 'merchant' ? 'merchant' : 'customer';
+        const customFee = feePayer === 'customer' ? Math.round(baseAmount * customFeePercent / 100) : 0;
+        const idempotencyKey = getHeader(req, 'idempotency-key');
+        if (!idempotencyKey || idempotencyKey.length > 200) {
+          throw new ApiError(400, 'IDEMPOTENCY_KEY_REQUIRED', 'Envie Idempotency-Key para impedir cobranças duplicadas.');
+        }
+        enforceRateLimit({
+          scopeKey: `public-payment-link:${sub2}:${ip}`,
+          maxRequests: 30,
+          windowMs: 60_000,
+          ipAddress: ip,
+        });
+        const created = await createPayment({
+          merchant,
+          environment,
+          amountAoa: baseAmount + customFee,
+          methodCode: body.methodCode,
+          productName: String(link.productName || 'Pagamento'),
+          customerPhone: body.customerPhone,
+          customerName: body.customerName,
+          reference: body.reference,
+          idempotencyKey,
+          ipAddress: ip,
+          metadata: { paymentLinkId: link.id, paymentLinkSlug: sub2, customFeePercent, feePayer },
+        });
+        sendOk(res, created, created.replayedFromIdempotency ? 200 : 201);
+        return;
+      }
+
       if (sub1 === 'page-views' && method === 'POST') {
         const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
         const channel = String(body.channel || 'landing');
@@ -1097,6 +1295,21 @@ export async function handleV1Route(
     // 4. PAYMENTS (/api/v1/payments & legacy alias /api/v1/charges)
     // ------------------------------------------------------------------------
     if (resource === 'payments' || resource === 'charges') {
+      if (sub1 === 'by-reference' && sub2 && method === 'GET') {
+        const ctx = await resolveAuthContext(req, {
+          allowApiKey: true,
+          allowOAuth: true,
+          requiredPermission: 'payments:read',
+          requireMerchant: true,
+        });
+        const payment = await findPaymentByReferenceOrProviderId({ reference: sub2 });
+        if (!payment || payment.merchantId !== ctx.merchant!.id) {
+          throw new ApiError(404, 'PAYMENT_NOT_FOUND', 'Pagamento não encontrado.');
+        }
+        const reconciled = await getPaymentById(ctx.merchant!.id, payment.id);
+        sendOk(res, { payment: reconciled });
+        return;
+      }
       if (!sub1 && method === 'POST') {
         const ctx = await resolveAuthContext(req, {
           allowApiKey: true,

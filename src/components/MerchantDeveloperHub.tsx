@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   Bot,
   Check,
@@ -16,7 +16,8 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { computeSplitAmounts } from '../services/paymentGateway';
+import { computeSplitAmounts, MIN_CHARGE_AMOUNT_AOA } from '../services/paymentGateway';
+import { pagueiBackend } from '../services/pagueiBackend';
 import type {
   CheckoutAccentColor,
   MerchantApiKey,
@@ -94,6 +95,9 @@ export function MerchantDeveloperHub({
   const [embedCta, setEmbedCta] = useState('Pagar Agora');
   const [embedHeight, setEmbedHeight] = useState<'540' | '600' | '660'>('600');
   const [previewOpen, setPreviewOpen] = useState(false);
+  const [checkoutToken, setCheckoutToken] = useState('');
+  const [checkoutTokenStatus, setCheckoutTokenStatus] = useState<'loading' | 'ready' | 'error'>('loading');
+  const [checkoutTokenError, setCheckoutTokenError] = useState('');
 
   // MCP configurator state
   const [mcpActions, setMcpActions] = useState<string[]>([
@@ -140,10 +144,47 @@ export function MerchantDeveloperHub({
     [safeAmount, feePercent, activeCustomFee, activeFeePayer],
   );
 
+  // The server signs the merchant, product, price and allowed methods. Refresh automatically when configuration changes.
+  useEffect(() => {
+    let active = true;
+    setCheckoutToken('');
+    setCheckoutTokenError('');
+    if (safeAmount < MIN_CHARGE_AMOUNT_AOA || embedProduct.trim().length < 2) {
+      setCheckoutTokenStatus('error');
+      setCheckoutTokenError('Indique um produto e um preço mínimo de 2.500 Kz.');
+      return () => { active = false; };
+    }
+    setCheckoutTokenStatus('loading');
+    const timer = window.setTimeout(() => {
+      void pagueiBackend.links.createPublicCheckoutToken({
+        productName: embedProduct.trim(),
+        amountAoa: safeAmount,
+        allowCustomAmount: false,
+        customFeePercent: activeCustomFee,
+        feePayer: activeFeePayer,
+        enabledMethods: ['mcx', 'reference'],
+        ttlDays: 365,
+      }).then((result) => {
+        if (!active) return;
+        setCheckoutToken(result.token);
+        setCheckoutTokenStatus('ready');
+      }).catch((error) => {
+        if (!active) return;
+        setCheckoutTokenStatus('error');
+        setCheckoutTokenError(error instanceof Error ? error.message : 'Não foi possível criar o checkout seguro.');
+      });
+    }, 500);
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, [embedProduct, safeAmount, activeCustomFee, activeFeePayer]);
+
   const checkoutPageUrl = useMemo(() => {
+    if (!checkoutToken) return '';
     const params = new URLSearchParams({
-      merchantId: profile.merchantId,
       merchant: profile.businessName,
+      checkout_token: checkoutToken,
       product: embedProduct.trim() || 'Pagamento Online',
       amount: String(safeAmount),
       theme: embedTheme,
@@ -153,7 +194,7 @@ export function MerchantDeveloperHub({
     });
     return buildCheckoutSubdomainUrl(embedProduct.trim() || profile.businessName, params.toString());
   }, [
-    profile.merchantId,
+    checkoutToken,
     profile.businessName,
     embedProduct,
     safeAmount,
@@ -167,7 +208,7 @@ export function MerchantDeveloperHub({
   const iframeHtml = useMemo(() => {
     const safeSrc = escapeHtmlAttr(checkoutPageUrl);
     const safeTitle = escapeHtmlAttr(`Pagamento ${profile.businessName}`);
-    return `<iframe src="${safeSrc}" title="${safeTitle}" width="100%" height="${embedHeight}" style="border:0;border-radius:16px;max-width:460px;overflow:hidden;" allow="payment"></iframe>`;
+    return safeSrc ? `<iframe src="${safeSrc}" title="${safeTitle}" width="100%" height="${embedHeight}" style="border:0;border-radius:16px;max-width:460px;overflow:hidden;" allow="payment"></iframe>` : '<!-- O checkout seguro está a ser preparado no Paguei. -->';
   }, [checkoutPageUrl, profile.businessName, embedHeight]);
 
   const embedButtonHtml = useMemo(() => {
@@ -175,7 +216,7 @@ export function MerchantDeveloperHub({
     const safeText = escapeHtmlAttr(embedCta.trim() || 'Pagar com PAGUEI!');
     const bg = ACCENT_HEX[embedAccent] ?? '#FF5A1F';
     const textColor = embedAccent === 'blue' || embedAccent === 'purple' ? '#FFFFFF' : '#0A0A0C';
-    return `<a href="${safeHref}" target="_blank" rel="noopener noreferrer" style="display:inline-flex;align-items:center;justify-content:center;padding:12px 22px;border-radius:12px;background:${bg};color:${textColor};font-family:sans-serif;font-weight:800;font-size:14px;text-decoration:none;">${safeText} (${formatKwanza(liveSplit.chargedAmount)})</a>`;
+    return safeHref ? `<a href="${safeHref}" target="_blank" rel="noopener noreferrer" style="display:inline-flex;align-items:center;justify-content:center;padding:12px 22px;border-radius:12px;background:${bg};color:${textColor};font-family:sans-serif;font-weight:800;font-size:14px;text-decoration:none;">${safeText} (${formatKwanza(liveSplit.chargedAmount)})</a>` : '<!-- O checkout seguro está a ser preparado no Paguei. -->';
   }, [checkoutPageUrl, embedCta, embedAccent, liveSplit.chargedAmount]);
 
   const jsApiExample = useMemo(
@@ -647,13 +688,18 @@ export function MerchantDeveloperHub({
               </button>
             </div>
 
+            <div className={`p-3 rounded-xl border text-[11px] ${checkoutTokenStatus === 'ready' ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300' : 'border-amber-500/30 bg-amber-500/10 text-amber-800 dark:text-amber-200'}`}>
+              {checkoutTokenStatus === 'loading' ? 'A gerar automaticamente a ligação segura do checkout…' : checkoutTokenStatus === 'ready' ? 'Checkout seguro activo. O comerciante e o preço são validados no servidor.' : checkoutTokenError || 'Não foi possível preparar o checkout seguro.'}
+            </div>
+
             {/* 1. Direct Link */}
             <div className="p-3.5 rounded-xl bg-[#14161D] border border-zinc-800 space-y-2">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-xs font-bold text-white">1. Link Direto de Pagamento</span>
                 <button
                   type="button"
-                  onClick={() => copyText(checkoutPageUrl, 'page-link', 'Link de pagamento')}
+                  disabled={!checkoutPageUrl}
+                onClick={() => copyText(checkoutPageUrl, 'page-link', 'Link de pagamento')}
                   className="min-h-[28px] px-2.5 py-1 rounded-lg bg-[#7DD3FC] text-[#0A0A0C] text-[11px] font-extrabold inline-flex items-center gap-1 cursor-pointer"
                 >
                   {copiedId === 'page-link' ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
@@ -669,7 +715,8 @@ export function MerchantDeveloperHub({
                 <span className="text-xs font-bold text-white">2. Código iFrame (Checkout dentro do site)</span>
                 <button
                   type="button"
-                  onClick={() => copyText(iframeHtml, 'box-iframe', 'Código iFrame')}
+                  disabled={!checkoutToken}
+                onClick={() => copyText(iframeHtml, 'box-iframe', 'Código iFrame')}
                   className="min-h-[28px] px-2.5 py-1 rounded-lg bg-[#FF5A1F] text-[#0A0A0C] text-[11px] font-extrabold inline-flex items-center gap-1 cursor-pointer"
                 >
                   {copiedId === 'box-iframe' ? <Check className="w-3 h-3" /> : <Code2 className="w-3 h-3" />}
@@ -687,7 +734,8 @@ export function MerchantDeveloperHub({
                 <span className="text-xs font-bold text-white">3. Botão Embed HTML (Abrir ao clicar)</span>
                 <button
                   type="button"
-                  onClick={() => copyText(embedButtonHtml, 'box-btn', 'Botão Embed HTML')}
+                  disabled={!checkoutToken}
+                onClick={() => copyText(embedButtonHtml, 'box-btn', 'Botão Embed HTML')}
                   className="min-h-[28px] px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-white text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
                 >
                   {copiedId === 'box-btn' ? <Check className="w-3 h-3 text-[#7DD3FC]" /> : <Copy className="w-3 h-3" />}
@@ -1078,9 +1126,7 @@ export function MerchantDeveloperHub({
               <EmbeddedCheckoutView
                 merchantName={profile.businessName}
                 merchantId={profile.merchantId}
-                merchantIban={profile.iban}
-                merchantBi={profile.biNumber}
-                merchantExpress={profile.expressPhone}
+                publicCheckoutToken={checkoutToken || undefined}
                 productName={embedProduct || 'Produto da Minha Loja'}
                 amount={safeAmount}
                 customFeePercent={activeCustomFee}

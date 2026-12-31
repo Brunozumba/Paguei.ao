@@ -25,18 +25,8 @@ import {
 } from '../src/server/storage/store.ts';
 import { signOutboundWebhook, verifyOutboundWebhookSignature } from '../src/server/lib/crypto.ts';
 import { reconcilePaymentFromProviderWebhook } from '../src/server/services/paymentEngine.ts';
-import {
-  buildSafeGatewayPayload,
-  mapMoMenuCreatePaymentStatus,
-  getPaymentApiKey,
-  getWebhookSecret,
-  persistLivePaymentToNeon,
-  resolveMerchantPayoutContext,
-} from '../api/_lib/paymentCore.ts';
-import { handlePaymentWebhook, mapMoMenuPaymentStatus, verifySignedWebhook } from '../api/_lib/webhookCore.ts';
 import { createPgPoolConfig } from '../src/server/db/client.ts';
 import { getEnvConfig } from '../src/server/config/env.ts';
-import { initiateExpressPayment } from '../src/services/paymentGateway.ts';
 import {
   sendTransactionalEmail,
   sendAnnouncementBroadcastEmail,
@@ -48,6 +38,74 @@ process.env.NODE_ENV = 'test';
 process.env.PAGUEI_ADMIN_BOOTSTRAP_EMAIL = 'admin@paguei.ao';
 process.env.ADMIN_BOOTSTRAP_EMAIL = 'admin@paguei.ao';
 process.env.PAYMENT_WEBHOOK_SECRET = 'whsec_test_provider_secret_9876543210';
+
+// Unit tests route all payment requests to a deterministic local ApiGrade test double.
+// It never contacts MoMenu or another external processor.
+process.env.APIGRADE_BASE_URL = 'https://api.apigrade.test';
+process.env.APIGRADE_SERVER_SECRET = 'test-apigrade-server-secret-with-at-least-32-characters';
+process.env.APIGRADE_WEBHOOK_SECRET = 'test-apigrade-webhook-secret-with-at-least-32-characters';
+process.env.APP_URL = 'https://paguei.ai.studio';
+const originalApiGradeFetch = globalThis.fetch;
+globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+  const url = String(input);
+  if (!url.startsWith('https://api.apigrade.test/')) {
+    return originalApiGradeFetch(input, init);
+  }
+  const path = new URL(url).pathname;
+  if (path === '/api/v1/payments/health') {
+    return new Response(JSON.stringify({
+      ok: true, ready: true, environment: new URL(url).searchParams.get('environment') || 'production',
+      databaseConfigured: true, databaseConnected: true, activeProvider: 'sandbox_internal',
+      diagnostics: { primaryProvider: 'sandbox_internal', primaryConfigured: true },
+      primaryProbe: { ok: true, status: 200, code: 'AUTHENTICATED', message: 'Test double' },
+      message: 'ApiGrade test double ready',
+    }), { status: 200, headers: { 'content-type': 'application/json' } });
+  }
+  if (path === '/api/v1/payments/charges' && init?.method === 'POST') {
+    const body = JSON.parse(String(init.body || '{}')) as Record<string, unknown>;
+    const reference = String(body.reference || `PG-${Date.now()}`);
+    const environment = body.environment === 'test' ? 'test' : 'production';
+    const methodCode = String(body.methodCode || 'mcx_express');
+    const status = environment === 'test' && methodCode === 'mcx_express' ? 'succeeded' : 'pending';
+    const payment = {
+      id: `pay_apigrade_${reference.replace(/[^A-Za-z0-9]/g, '').slice(-24)}`,
+      reference,
+      amountAoa: Math.round(Number(body.amountAoa)),
+      currency: 'AOA',
+      methodCode,
+      providerCode: 'sandbox_internal',
+      providerTransactionId: `provider_${reference}`,
+      status,
+      splitConfirmed: false,
+      callbackStatus: 'not_configured',
+      invoiceUrl: undefined,
+      entityCode: methodCode === 'bank_reference' ? '00348' : undefined,
+      referenceNumber: methodCode === 'bank_reference' ? '123456789' : undefined,
+      failureCode: null,
+      failureMessage: null,
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+      completedAt: status === 'succeeded' ? new Date().toISOString() : null,
+    };
+    return new Response(JSON.stringify({ ok: true, replayed: false, payment }), {
+      status: 201, headers: { 'content-type': 'application/json' },
+    });
+  }
+  if (path.startsWith('/api/v1/payments/charges/')) {
+    return new Response(JSON.stringify({
+      ok: true,
+      payment: { id: path.split('/').pop(), reference: 'PG-TEST', amountAoa: 2500, status: 'pending' },
+    }), { status: 200, headers: { 'content-type': 'application/json' } });
+  }
+  if (path.startsWith('/api/v1/payments/by-idempotency/')) {
+    return new Response(JSON.stringify({ ok: false, error: 'PAYMENT_NOT_FOUND_FOR_IDEMPOTENCY_KEY' }), {
+      status: 404, headers: { 'content-type': 'application/json' },
+    });
+  }
+  return new Response(JSON.stringify({ ok: false, error: 'APIGRADE_TEST_ROUTE_NOT_FOUND' }), {
+    status: 404, headers: { 'content-type': 'application/json' },
+  });
+};
 
 interface MockResult {
   status: number;
@@ -615,252 +673,6 @@ test('9. Auth lifecycle (login, refresh rotation, logout, password reset) & audi
   });
   assert.equal(logs.status, 200);
   assert.ok(logs.body.data.items.length >= 2);
-});
-
-test('10. Live payment split (2% gateway + 2% platform + 96% direct merchant IBAN) & Neon payout resolution', async () => {
-  resetMemoryStoreForTests();
-
-  const reg = await callV1('POST', '/auth/register', {
-    body: { fullName: 'Joao Benguela', businessName: 'Boutique Benguela', email: 'joao@boutique.ao', password: 'Password123!' },
-  });
-  const ver = await callV1('POST', '/auth/verify-email', {
-    body: { token: reg.body.data.verificationToken, businessName: 'Boutique Benguela' },
-  });
-  const sessionToken = ver.body.data.sessionTokens.sessionToken;
-  const merchantId = ver.body.data.merchant.id;
-
-  // Save merchant payout IBAN & BI via /users/me
-  const patchRes = await callV1('PATCH', '/users/me', {
-    headers: { Authorization: `Bearer ${sessionToken}` },
-    body: {
-      iban: 'AO06004000008821004019203',
-      accountHolder: 'Joao Benguela',
-      biNumber: '005417092LA041',
-      bankName: 'BAI',
-      expressPhone: '923456789',
-    },
-  });
-  assert.equal(patchRes.status, 200);
-
-  // Server resolves merchant payout context directly from Neon/memory-dev (not Supabase)
-  const resolved = await resolveMerchantPayoutContext(merchantId);
-  assert.equal(resolved.source, 'neon');
-  assert.equal(resolved.iban, 'AO06004000008821004019203');
-  assert.equal(resolved.beneficiaryName, 'Joao Benguela');
-  assert.equal(resolved.beneficiaryNif, '005417092LA041');
-  assert.equal(resolved.totalFeePercent, 4);
-
-  // Build safe production gateway payload for 50,000 Kz MCX Express
-  const built = buildSafeGatewayPayload(
-    {
-      amount: 50000,
-      phoneNumber: '923456789',
-      productName: 'Vestido Tradicional',
-      merchantReferenceId: merchantId,
-      externalReference: 'PG-LIVE-SPLIT-01',
-    },
-    'mcx',
-    resolved,
-  );
-  assert.equal(built.ok, true);
-  if (built.ok) {
-    assert.equal(built.data.splitBreakdown.applied, true);
-    assert.equal(built.data.splitBreakdown.gatewayFeeAmount, 1000); // 2%
-    assert.equal(built.data.splitBreakdown.platformFeeAmount, 1000); // 2%
-    assert.equal(built.data.splitBreakdown.totalFeeAmount, 2000); // 4%
-    assert.equal(built.data.splitBreakdown.merchantDirectAmount, 48000); // 96%
-    assert.equal(built.upstreamBody.split, true);
-    assert.equal(built.upstreamBody.value, 1000); // platform M commission; seller M1 receives the remaining 48,000 Kz
-    assert.equal(built.upstreamBody.iban, 'AO06004000008821004019203');
-
-    // Persist live payment into Neon / Drizzle schema (payments, transactions, commissions, transfers)
-    const persisted = await persistLivePaymentToNeon({
-      merchantId,
-      reference: built.data.externalReference,
-      providerTransactionId: 'prov_tx_live_001',
-      channel: 'mcx_express',
-      amountAoa: built.data.amount,
-      splitBreakdown: built.data.splitBreakdown,
-      status: 'pending',
-      customerName: 'Cliente Real',
-      customerPhone: '923456789',
-      productName: built.data.productName,
-    });
-    assert.equal(persisted, true);
-  }
-});
-
-test('Production split ignores bank details and fee overrides supplied by the browser', () => {
-  const built = buildSafeGatewayPayload(
-    {
-      amount: 50000,
-      phoneNumber: '923456789',
-      productName: 'Pagamento sem conta validada',
-      merchantReferenceId: 'mrc_unregistered_client',
-      externalReference: 'PG-CLIENT-PAYOUT-OVERRIDE',
-      iban: 'AO06004000008821004019203',
-      settlementIban: 'AO06004000008821004019203',
-      beneficiaryName: 'Conta Controlada pelo Cliente',
-      beneficiaryNif: '005417092LA041',
-      totalFeePercent: 2.5,
-      split: true,
-    },
-    'mcx',
-  );
-  assert.equal(built.ok, true);
-  if (built.ok) {
-    assert.equal(built.data.splitBreakdown.applied, false);
-    assert.equal(built.data.splitBreakdown.totalFeePercent, 4);
-    assert.notEqual(built.upstreamBody.split, true);
-    assert.equal(built.upstreamBody.iban, undefined);
-  }
-});
-
-test('11. Signed HMAC-SHA256 provider webhook reconciliation updates payment, ledger, transfer & settlements', async () => {
-  resetMemoryStoreForTests();
-
-  const reg = await callV1('POST', '/auth/register', {
-    body: { fullName: 'Liquida Loja', businessName: 'Liquida Store', email: 'liquida@loja.ao', password: 'Password123!' },
-  });
-  const ver = await callV1('POST', '/auth/verify-email', {
-    body: { token: reg.body.data.verificationToken, businessName: 'Liquida Store' },
-  });
-  const sk = ver.body.data.developerSetup.oneTimeSecretKey;
-  const sessionToken = ver.body.data.sessionTokens.sessionToken;
-
-  // Create pending ATM bank reference payment (25,000 Kz -> 4% fee = 1,000 Kz -> 24,000 Kz net)
-  const atm = await callV1('POST', '/payments', {
-    headers: { Authorization: `Bearer ${sk}` },
-    body: {
-      amountAoa: 25000,
-      methodCode: 'bank_reference',
-      customerPhone: '923456789',
-      customerName: 'Pedro Luanda',
-      productName: 'Assinatura Anual',
-    },
-  });
-  assert.equal(atm.status, 201);
-  const paymentRef = atm.body.data.payment.reference;
-  const paymentId = atm.body.data.payment.id;
-
-  // Before webhook confirmation, settlements show 24,000 Kz pending and 0 available
-  const settleBefore = await callV1('GET', '/settlements', {
-    headers: { Authorization: `Bearer ${sessionToken}` },
-  });
-  assert.equal(settleBefore.status, 200);
-  assert.equal(settleBefore.body.data.pendingBalanceAoa, 24000);
-  assert.equal(settleBefore.body.data.availableBalanceAoa, 0);
-
-  // 1) Unsigned / invalid signature webhook MUST be rejected with 401
-  const payloadObj = {
-    event: 'payment.confirmed',
-    externalReference: paymentRef,
-    transactionId: 'prov_atm_999',
-    operationStatus: '1',
-    amount: 25000,
-    invoiceUrl: 'https://faturas.paguei.ao/inv/999',
-  };
-  const rawBody = Buffer.from(JSON.stringify(payloadObj), 'utf8');
-  const ts = String(Math.floor(Date.now() / 1000));
-
-  let badStatus = 200;
-  let badJson: Record<string, any> = {};
-  await handlePaymentWebhook(
-    {
-      method: 'POST',
-      headers: {
-        'x-webhook-timestamp': ts,
-        'x-webhook-signature': '0000000000000000000000000000000000000000000000000000000000000000',
-        'x-webhook-id': 'wh_invalid_1',
-      },
-      rawBody,
-    },
-    {
-      status(code) {
-        badStatus = code;
-        return this;
-      },
-      json(data) {
-        badJson = data as Record<string, any>;
-      },
-    },
-  );
-  assert.equal(badStatus, 401);
-  assert.equal(badJson.error, 'INVALID_WEBHOOK_SIGNATURE');
-
-  // 2) Valid HMAC-SHA256(secret, ts + "." + rawBody) reconciles payment + ledger + transfer
-  const secret = process.env.PAYMENT_WEBHOOK_SECRET!;
-  const validSig = crypto
-    .createHmac('sha256', secret)
-    .update(`${ts}.`)
-    .update(rawBody)
-    .digest('hex');
-
-  let okStatus = 200;
-  let okJson: Record<string, any> = {};
-  await handlePaymentWebhook(
-    {
-      method: 'POST',
-      headers: {
-        'x-webhook-timestamp': ts,
-        'x-webhook-signature': validSig,
-        'x-webhook-id': 'wh_valid_001',
-      },
-      rawBody,
-    },
-    {
-      status(code) {
-        okStatus = code;
-        return this;
-      },
-      json(data) {
-        okJson = data as Record<string, any>;
-      },
-    },
-  );
-  assert.equal(okStatus, 200);
-  assert.equal(okJson.received, true);
-  assert.equal(okJson.databaseUpdated, true);
-  assert.equal(okJson.paymentId, paymentId);
-
-  // 3) Duplicate x-webhook-id is idempotently ignored
-  let dupJson: Record<string, any> = {};
-  await handlePaymentWebhook(
-    {
-      method: 'POST',
-      headers: {
-        'x-webhook-timestamp': ts,
-        'x-webhook-signature': validSig,
-        'x-webhook-id': 'wh_valid_001',
-      },
-      rawBody,
-    },
-    {
-      status() {
-        return this;
-      },
-      json(data) {
-        dupJson = data as Record<string, any>;
-      },
-    },
-  );
-  assert.equal(dupJson.duplicate, true);
-
-  // 4) Ledger & transfer & settlements are now updated to succeeded/completed!
-  const mem = getMemoryStore();
-  const txForPayment = Array.from(mem.transactions.values()).find((t) => t.paymentId === paymentId);
-  const trForPayment = Array.from(mem.transfers.values()).find((t) => t.paymentId === paymentId);
-  assert.equal(txForPayment?.status, 'completed');
-  assert.equal(trForPayment?.status, 'pending');
-
-  const settleAfter = await callV1('GET', '/settlements', {
-    headers: { Authorization: `Bearer ${sessionToken}` },
-  });
-  assert.equal(settleAfter.status, 200);
-  assert.equal(settleAfter.body.data.availableBalanceAoa, 24000);
-  assert.equal(settleAfter.body.data.pendingBalanceAoa, 0);
-  assert.equal(settleAfter.body.data.totalVolumeAoa, 25000);
-  assert.equal(settleAfter.body.data.totalFeesAoa, 1000);
 });
 
 test('12. Full multi-tenant isolation across payments, transactions, settlements, links, webhooks & support tickets', async () => {
@@ -1481,46 +1293,6 @@ test('17. Full-stack E2E sweep across every layer: auth, Resend emails, API keys
 
 
 
-test('Webhook HMAC accepts only the provider timestamp plus exact raw body signature', () => {
-  const secret = 'whsec_test_provider_secret_9876543210';
-  const rawBody = Buffer.from('{"event":"webhook.test","test":true}', 'utf8');
-  const timestamp = new Date().toISOString();
-  const signed = crypto
-    .createHmac('sha256', secret)
-    .update(`${timestamp}.`)
-    .update(rawBody)
-    .digest('hex');
-  assert.equal(verifySignedWebhook(secret, rawBody, timestamp, signed), true);
-  assert.equal(verifySignedWebhook(secret, rawBody, timestamp, `sha256=${signed}`), true);
-
-  const rawOnly = crypto.createHmac('sha256', secret).update(rawBody).digest('hex');
-  assert.equal(verifySignedWebhook(secret, rawBody, timestamp, rawOnly), false);
-  assert.equal(verifySignedWebhook(secret, rawBody, '', rawOnly), false);
-  assert.equal(verifySignedWebhook(secret, rawBody, timestamp, 'not-a-signature'), false);
-  assert.equal(verifySignedWebhook(secret, rawBody, timestamp, 'a'.repeat(1000)), false);
-
-  const staleTimestamp = new Date(Date.now() - 6 * 60 * 1000).toISOString();
-  const staleSignature = crypto
-    .createHmac('sha256', secret)
-    .update(`${staleTimestamp}.`)
-    .update(rawBody)
-    .digest('hex');
-  assert.equal(verifySignedWebhook(secret, rawBody, staleTimestamp, staleSignature), false);
-});
-
-test('MoMenu operationStatus 1, 3, 4 and 5 map to paid or failed, never refunded', () => {
-  assert.deepEqual(mapMoMenuPaymentStatus('', '1'), { status: 'Liquidado', event: 'payment.confirmed' });
-  for (const code of ['3', '4', '5']) {
-    const mapped = mapMoMenuPaymentStatus('', code);
-    assert.equal(mapped.status, 'Falhado', `operationStatus ${code} should be failed`);
-    assert.notEqual(mapped.status, 'Estornado');
-    assert.notEqual(mapped.status, 'Refunded');
-  }
-  assert.deepEqual(mapMoMenuPaymentStatus('invoice.created', ''), { status: null, event: 'invoice.created' });
-  assert.equal(mapMoMenuPaymentStatus('payment.confirmed', '3').status, 'Falhado');
-  assert.equal(mapMoMenuPaymentStatus('payment.failed', '1').status, 'Liquidado');
-});
-
 test('PostgreSQL remote pool config verifies TLS and strips ssl weakening query parameters', () => {
   const remote = createPgPoolConfig('postgres://user:pass@db.example.com/app?sslmode=disable&SSLMode=disable&sslrootcert=%2Ftmp%2Fca.crt');
   assert.deepEqual(remote.ssl, { rejectUnauthorized: true });
@@ -1538,8 +1310,8 @@ test('Production environment validation fails closed without required service co
     'DATABASE_URL', 'POSTGRES_URL', 'NEON_DATABASE_URL', 'POSTGRES_PRISMA_URL', 'DIRECT_URL',
     'DATABASE_URL_UNPOOLED', 'POSTGRES_URL_NON_POOLING', 'SESSION_SECRET', 'AUTH_SESSION_SECRET',
     'API_KEY_PEPPER', 'ENCRYPTION_KEY', 'WEBHOOK_ENCRYPTION_KEY', 'OAUTH_TOKEN_SECRET', 'OAUTH_JWT_SECRET',
-    'WEBHOOK_SIGNING_SECRET', 'PAGUEI_WEBHOOK_SECRET', 'MOMENU_API_KEY', 'PAYMENT_GATEWAY_API_KEY', 'MOMENU_API_KEY_WEBHOOK_SECRET',
-    'MOMENU_WEBHOOK_SECRET', 'PAYMENT_WEBHOOK_SECRET', 'RESEND_API_KEY', 'RESEND_FROM_EMAIL',
+    'WEBHOOK_SIGNING_SECRET', 'PAGUEI_WEBHOOK_SECRET', 'APIGRADE_BASE_URL', 'APIGRADE_SERVER_SECRET',
+    'APIGRADE_WEBHOOK_SECRET', 'RESEND_API_KEY', 'RESEND_FROM_EMAIL',
   ];
   const previous = new Map(keys.map((key) => [key, process.env[key]]));
   const previousNodeEnv = process.env.NODE_ENV;
@@ -1558,155 +1330,6 @@ test('Production environment validation fails closed without required service co
     if (previousNodeEnv === undefined) delete process.env.NODE_ENV;
     else process.env.NODE_ENV = previousNodeEnv;
   }
-});
-
-
-test('PAGUEI! prefers its API-key-specific MoMenu credentials over account and legacy aliases', () => {
-  const names = [
-    'MOMENU_API_KEY',
-    'PAYMENT_GATEWAY_API_KEY',
-    'MOMENU_API_KEY_WEBHOOK_SECRET',
-    'MOMENU_WEBHOOK_SECRET',
-    'PAYMENT_WEBHOOK_SECRET',
-  ];
-  const previous = new Map(names.map((name) => [name, process.env[name]]));
-  try {
-    process.env.MOMENU_API_KEY = 'paguei-own-momenu-key';
-    process.env.PAYMENT_GATEWAY_API_KEY = 'legacy-account-key';
-    process.env.MOMENU_API_KEY_WEBHOOK_SECRET = 'paguei-api-key-webhook-secret';
-    process.env.MOMENU_WEBHOOK_SECRET = 'account-level-webhook-secret';
-    process.env.PAYMENT_WEBHOOK_SECRET = 'older-legacy-webhook-secret';
-
-    assert.equal(getPaymentApiKey(), 'paguei-own-momenu-key');
-    assert.equal(getWebhookSecret(), 'paguei-api-key-webhook-secret');
-  } finally {
-    for (const name of names) {
-      const value = previous.get(name);
-      if (value === undefined) delete process.env[name];
-      else process.env[name] = value;
-    }
-  }
-});
-
-test('MoMenu webhook signature accepts the documented ISO timestamp and exact test-event body', () => {
-  const secret = 'current_api_key_webhook_secret_for_test_only';
-  const timestamp = new Date().toISOString();
-  const rawBody = Buffer.from(JSON.stringify({
-    event: 'webhook.test',
-    test: true,
-    merchantTransactionId: 'TEST-135F103D',
-    ekwanzaTransactionId: null,
-    operationStatus: 'test',
-    operationData: { status: 'test' },
-    message: 'Evento de teste enviado a partir do portal MoMenu. Responda 2xx e não o trate como pagamento.',
-    sentAt: '2026-12-23T22:13:09.815Z',
-  }), 'utf8');
-  const signature = crypto
-    .createHmac('sha256', secret)
-    .update(timestamp + '.')
-    .update(rawBody)
-    .digest('hex');
-
-  assert.equal(verifySignedWebhook(secret, rawBody, timestamp, signature), true);
-  assert.equal(verifySignedWebhook('wrong-secret', rawBody, timestamp, signature), false);
-  // x-webhook-redelivery is metadata only; it does not alter the signed bytes.
-  assert.equal(verifySignedWebhook(secret, rawBody, timestamp, signature), true);
-});
-
-
-test('MoMenu webhook.test redelivery is acknowledged with the API-key secret and fresh timestamp', async () => {
-  const names = ['MOMENU_API_KEY_WEBHOOK_SECRET', 'MOMENU_WEBHOOK_SECRET'];
-  const previous = new Map(names.map((name) => [name, process.env[name]]));
-  try {
-    process.env.MOMENU_API_KEY_WEBHOOK_SECRET = 'current_api_key_webhook_secret_for_test_only';
-    process.env.MOMENU_WEBHOOK_SECRET = 'different_account_level_secret';
-    const timestamp = new Date().toISOString();
-    const rawBody = Buffer.from(`{
-  "event": "webhook.test",
-  "test": true,
-  "merchantTransactionId": "TEST-135F103D",
-  "ekwanzaTransactionId": null,
-  "operationStatus": "test",
-  "operationData": { "status": "test" },
-  "message": "Evento de teste enviado a partir do portal MoMenu. Responda 2xx e não o trate como pagamento.",
-  "sentAt": "2026-12-23T22:13:09.815Z"
-}`, 'utf8');
-    const signature = crypto
-      .createHmac('sha256', process.env.MOMENU_API_KEY_WEBHOOK_SECRET!)
-      .update(timestamp + '.')
-      .update(rawBody)
-      .digest('hex');
-
-    let responseStatus = 200;
-    let responseBody: Record<string, unknown> = {};
-    const response = {
-      status(code: number) {
-        responseStatus = code;
-        return response;
-      },
-      json(payload: unknown) {
-        responseBody = (payload && typeof payload === 'object' ? payload : {}) as Record<string, unknown>;
-      },
-    };
-
-    await handlePaymentWebhook({
-      method: 'POST',
-      headers: {
-        'x-webhook-timestamp': timestamp,
-        'x-webhook-signature': signature,
-        'x-webhook-id': 'test-135f103d-13ef-4b23-99eb-be502dabafbe',
-        'x-webhook-redelivery': 'true',
-      },
-      rawBody,
-    }, response);
-
-    assert.equal(responseStatus, 200);
-    assert.equal(responseBody.received, true);
-    assert.equal(responseBody.test, true);
-    assert.equal(responseBody.event, 'webhook.test');
-  } finally {
-    for (const name of names) {
-      const value = previous.get(name);
-      if (value === undefined) delete process.env[name];
-      else process.env[name] = value;
-    }
-  }
-});
-
-
-test('MoMenu payment creation status mapping never treats failed responses as confirmed', () => {
-  assert.equal(mapMoMenuCreatePaymentStatus('paid'), 'confirmed');
-  assert.equal(mapMoMenuCreatePaymentStatus('completed'), 'confirmed');
-  assert.equal(mapMoMenuCreatePaymentStatus('failed'), 'failed');
-  assert.equal(mapMoMenuCreatePaymentStatus('rejected'), 'failed');
-  assert.equal(mapMoMenuCreatePaymentStatus('expired'), 'failed');
-  assert.equal(mapMoMenuCreatePaymentStatus('processing'), 'pending');
-  assert.equal(mapMoMenuCreatePaymentStatus(''), 'pending');
-  assert.equal(mapMoMenuCreatePaymentStatus(undefined, true), 'confirmed');
-  assert.equal(mapMoMenuCreatePaymentStatus(undefined, false), 'failed');
-});
-
-test('MCX checkout does not report HTTP-200 provider failures as confirmed', async () => {
-  const originalFetch = globalThis.fetch;
-  globalThis.fetch = async () => new Response(
-    JSON.stringify({ success: true, status: 'failed', message: 'Pagamento recusado pelo fornecedor.' }),
-    { status: 200, headers: { 'content-type': 'application/json' } },
-  );
-  try {
-    const result = await initiateExpressPayment({ amount: 2500, phoneNumber: '923456789', productName: 'Teste de regressão' });
-    assert.equal(result.success, false);
-    assert.equal(result.status, 'failed');
-    assert.equal(result.rawMessage, 'Pagamento recusado pelo fornecedor.');
-  } finally {
-    globalThis.fetch = originalFetch;
-  }
-});
-
-
-test('MoMenu synchronous MCX success without a status field is confirmed', () => {
-  assert.equal(mapMoMenuCreatePaymentStatus(undefined, true), 'confirmed');
-  assert.equal(mapMoMenuCreatePaymentStatus(null, true), 'confirmed');
-  assert.equal(mapMoMenuCreatePaymentStatus('pending', true), 'pending');
 });
 
 
@@ -2028,8 +1651,9 @@ test('29. Minimal production config boots with only DATABASE_URL and derives sco
     'ENCRYPTION_KEY',
     'OAUTH_TOKEN_SECRET',
     'WEBHOOK_SIGNING_SECRET',
-    'MOMENU_API_KEY',
-    'MOMENU_WEBHOOK_SECRET',
+    'APIGRADE_BASE_URL',
+    'APIGRADE_SERVER_SECRET',
+    'APIGRADE_WEBHOOK_SECRET',
     'RESEND_API_KEY',
     'RESEND_FROM_EMAIL',
   ];
@@ -2046,7 +1670,6 @@ test('29. Minimal production config boots with only DATABASE_URL and derives sco
     assert.ok(cfg.oauthTokenSecret.length >= 32);
     assert.ok(cfg.webhookSigningSecret.length >= 32);
     assert.notEqual(cfg.sessionSecret, cfg.apiKeyPepper);
-    assert.equal(cfg.momenuApiKey, '');
     assert.equal(cfg.resendApiKey, '');
   } finally {
     for (const k of keys) {

@@ -45,10 +45,7 @@ import {
   X,
 } from 'lucide-react';
 import {
-  createBankReferencePayment,
   fetchPaymentSystemHealth,
-  initiateExpressPayment,
-  type GatewayPaymentResult,
   type PaymentSystemHealth,
 } from '../services/paymentGateway';
 import { getPermissionsForRole, pagueiBackend } from '../services/pagueiBackend';
@@ -241,7 +238,12 @@ export function AdminDashboard({
   const [newDomainInput, setNewDomainInput] = useState('');
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [testingGateway, setTestingGateway] = useState(false);
-  const [gatewayTestResult, setGatewayTestResult] = useState<GatewayPaymentResult | null>(null);
+  const [gatewayProbeResult, setGatewayProbeResult] = useState<{
+    method: 'mcx' | 'reference';
+    success: boolean;
+    activeProvider?: string | null;
+    message: string;
+  } | null>(null);
   const [paymentHealth, setPaymentHealth] = useState<PaymentSystemHealth | null>(null);
   const [checkingPaymentHealth, setCheckingPaymentHealth] = useState(false);
 
@@ -656,51 +658,51 @@ export function AdminDashboard({
     }
   };
 
-  const refreshPaymentHealth = async (notify = false) => {
+  const refreshPaymentHealth = async (notify = false, probe = true) => {
     setCheckingPaymentHealth(true);
     try {
-      const health = await fetchPaymentSystemHealth();
+      const health = await fetchPaymentSystemHealth(probe);
       setPaymentHealth(health);
       if (notify) {
-        const msg = health?.ready
-          ? 'Pagamentos em produção ativos.'
-          : health?.message || 'Servidor de pagamentos indisponível.';
-        onNotify(health?.ready ? 'Sistema pronto' : 'Atenção', msg, health?.ready ? 'success' : 'info');
-        onAddLog(health?.ready ? 'info' : 'warning', 'gateway', `Verificação produção: ${msg}`);
+        const msg = health?.message || 'Motor APIGrade indisponível.';
+        const ready = health?.ready === true;
+        onNotify(ready ? 'Sistema pronto' : 'Atenção', msg, ready ? 'success' : 'info');
+        onAddLog(ready ? 'info' : 'warning', 'gateway', `Verificação APIGrade: ${msg}`);
       }
     } finally {
       setCheckingPaymentHealth(false);
     }
   };
 
+  // Verificação automática, somente leitura, enquanto a página de pagamentos está aberta.
   useEffect(() => {
-    if (activeTab === 'gateway' && !paymentHealth) {
-      void refreshPaymentHealth(false);
-    }
+    if (activeTab !== 'gateway') return;
+    void refreshPaymentHealth(false, true);
+    const timer = window.setInterval(() => {
+      void refreshPaymentHealth(false, true);
+    }, 60_000);
+    return () => window.clearInterval(timer);
   }, [activeTab]);
 
+  // Nunca cria cobranças de teste no painel administrativo. Só valida a ligação ao APIGrade.
   const handleTestGateway = async (method: 'mcx' | 'reference') => {
     setTestingGateway(true);
     try {
-      const req = {
-        amount: 10000,
-        phoneNumber: '923456789',
-        productName: `Teste Admin ${method.toUpperCase()}`,
-        customerName: 'Teste Sistema PAGUEI!',
-        merchantId: 'mrc_admin_test',
-        merchantName: 'PAGUEI! Pagamentos',
-        feePercent: settingsDraft.feePercent,
-        splitEnabled: settingsDraft.gateway.splitEnabled,
-        defaultIva: settingsDraft.gateway.defaultIva,
-      };
-      const res =
-        method === 'mcx'
-          ? await initiateExpressPayment(req, settingsDraft.gateway)
-          : await createBankReferencePayment(req, settingsDraft.gateway);
-      setGatewayTestResult(res);
-      const summary = `${method.toUpperCase()} produção: ${res.success ? `aceite (${res.transactionId})` : res.rawMessage}`;
-      onAddLog(res.success ? 'info' : 'error', 'gateway', summary);
-      onNotify(res.success ? 'Teste concluído' : 'Teste recusado', summary, res.success ? 'success' : 'info');
+      const health = await fetchPaymentSystemHealth(true);
+      setPaymentHealth(health);
+      const probeOk = health?.ready === true;
+      const provider = health?.apiGrade?.activeProvider || 'não identificado';
+      const message = health?.message || 'Não foi possível validar o motor APIGrade.';
+      setGatewayProbeResult({
+        method,
+        success: probeOk,
+        activeProvider: health?.apiGrade?.activeProvider,
+        message: probeOk
+          ? `APIGrade ligado. Fornecedor activo: ${provider}. Nenhuma cobrança foi criada.`
+          : `${message} Nenhuma cobrança foi criada.`,
+      });
+      onAddLog(probeOk ? 'info' : 'error', 'gateway', `Verificação ${method.toUpperCase()} sem cobrança: ${message}`);
+      onNotify(probeOk ? 'Ligação validada' : 'Ligação não validada', message, probeOk ? 'success' : 'info');
     } finally {
       setTestingGateway(false);
     }
@@ -1050,9 +1052,9 @@ export function AdminDashboard({
               <div className="p-4 rounded-2xl bg-[#0A0A0C] border border-zinc-800 text-white flex flex-col lg:flex-row lg:items-center justify-between gap-3 shrink-0">
                 <div className="min-w-0">
                   <div className="text-xs font-mono text-[#7DD3FC]">
-                    Produção Real (AOA) · Chave{' '}
-                    <span className={paymentHealth?.apiKeyConfigured ? 'text-emerald-400 font-bold' : 'text-[#FF5A1F] font-bold'}>
-                      {paymentHealth?.apiKeyConfigured ? 'Ativa' : 'Verificar'}
+                    Pagamentos · APIGrade{' '}
+                    <span className={paymentHealth?.ready ? 'text-emerald-400 font-bold' : 'text-[#FF5A1F] font-bold'}>
+                      {paymentHealth?.ready ? 'Ligado' : 'Verificar'}
                     </span>{' '}
                     · BD{' '}
                     <span className={paymentHealth?.databaseConfigured ? 'text-emerald-400 font-bold' : 'text-zinc-400'}>
@@ -1072,7 +1074,7 @@ export function AdminDashboard({
                     className="min-h-[36px] px-3.5 py-1.5 rounded-xl bg-[#FF5A1F] hover:bg-[#E5480F] text-[#0A0A0C] text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60 whitespace-nowrap"
                   >
                     {testingGateway ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Activity className="w-3.5 h-3.5" />}
-                    <span>Testar Express</span>
+                    <span>Validar MCX (sem cobrança)</span>
                   </button>
                   <button
                     type="button"
@@ -1080,12 +1082,12 @@ export function AdminDashboard({
                     onClick={() => void handleTestGateway('reference')}
                     className="min-h-[36px] px-3.5 py-1.5 rounded-xl bg-[#7DD3FC] text-[#0A0A0C] text-xs font-extrabold cursor-pointer disabled:opacity-60 whitespace-nowrap"
                   >
-                    Testar Referência
+                    Validar Referência (sem cobrança)
                   </button>
                   <button
                     type="button"
                     disabled={checkingPaymentHealth}
-                    onClick={() => void refreshPaymentHealth(true)}
+                    onClick={() => void refreshPaymentHealth(true, true)}
                     className="min-h-[36px] px-3 py-1.5 rounded-xl border border-zinc-700 hover:border-[#7DD3FC] text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
                   >
                     {checkingPaymentHealth && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
@@ -1112,6 +1114,9 @@ export function AdminDashboard({
                     <h2 className="font-display text-base font-extrabold">
                       Parâmetros de Taxa &amp; Liquidação Direta
                     </h2>
+                    <p className="text-[11px] leading-relaxed text-zinc-500">
+                      O Paguei envia as operações para o APIGrade. As credenciais e os fornecedores (MoMenu, AppyPay ou outros) são configurados exclusivamente no servidor APIGrade; o Paguei não guarda nem envia API keys de processadores.
+                    </p>
 
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                       <div>
@@ -1858,42 +1863,34 @@ export function AdminDashboard({
         </main>
       </div>
 
-      {/* POPUP: Quick Gateway Test Result */}
-      {gatewayTestResult && (
+      {/* POPUP: Read-only ApiGrade health result */}
+      {gatewayProbeResult && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm">
           <div className="w-full max-w-md rounded-2xl bg-white dark:bg-[#14161D] border border-zinc-200 dark:border-zinc-800 p-5 space-y-3">
             <div className="flex items-center justify-between">
               <h3 className="font-display text-base font-extrabold">
-                Resultado Teste {gatewayTestResult.method.toUpperCase()}
+                Verificação APIGrade · {gatewayProbeResult.method.toUpperCase()}
               </h3>
               <button
                 type="button"
-                onClick={() => setGatewayTestResult(null)}
+                onClick={() => setGatewayProbeResult(null)}
                 aria-label="Fechar"
                 className="p-1.5 rounded-lg hover:bg-zinc-100 dark:hover:bg-zinc-800 cursor-pointer"
               >
                 <X className="w-4 h-4" aria-hidden="true" />
               </button>
             </div>
-            <div className={`font-mono text-xs font-bold ${gatewayTestResult.success ? 'text-[#16A34A]' : 'text-[#DC2626]'}`}>
-              {gatewayTestResult.success ? 'ACEITE EM PRODUÇÃO' : 'RECUSADO'}
+            <div className={`font-mono text-xs font-bold ${gatewayProbeResult.success ? 'text-[#16A34A]' : 'text-[#DC2626]'}`}>
+              {gatewayProbeResult.success ? 'MOTOR APIgrade PRONTO' : 'LIGAÇÃO NÃO VALIDADA'}
             </div>
-            <p className="text-xs text-zinc-600 dark:text-zinc-300">{gatewayTestResult.rawMessage}</p>
-            {gatewayTestResult.success && (
-              <div className="p-3 rounded-xl bg-[#F8FAFC] dark:bg-[#0A0A0C] border border-zinc-200 dark:border-zinc-800 font-mono text-[11px] space-y-1">
-                <div>ID: {gatewayTestResult.transactionId}</div>
-                <div>Ref: {gatewayTestResult.externalReference}</div>
-                {gatewayTestResult.referenceNumber && (
-                  <div>
-                    Entidade {gatewayTestResult.entity} · Ref {gatewayTestResult.referenceNumber}
-                  </div>
-                )}
-              </div>
-            )}
+            <p className="text-xs text-zinc-600 dark:text-zinc-300">{gatewayProbeResult.message}</p>
+            <p className="text-[11px] text-zinc-500">
+              Teste de leitura. Não envia pedido MCX, não gera referência e não cobra o cliente.
+            </p>
             <div className="flex justify-end">
               <button
                 type="button"
-                onClick={() => setGatewayTestResult(null)}
+                onClick={() => setGatewayProbeResult(null)}
                 className="px-4 py-2 rounded-xl bg-[#0A0A0C] dark:bg-[#FF5A1F] text-white dark:text-[#0A0A0C] text-xs font-extrabold cursor-pointer"
               >
                 Fechar

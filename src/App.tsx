@@ -103,6 +103,7 @@ export default function App() {
 
     return {
       paySlug: paySlug || null,
+      publicCheckoutToken: sp.get('checkout_token') || undefined,
       merchantName: sp.get('merchant') || 'Loja PAGUEI! Angola',
       merchantId: sp.get('merchantId') || 'mrc_paguei_embed',
       merchantIban: sp.get('iban') || undefined,
@@ -153,6 +154,7 @@ export default function App() {
         merchantIban: hostedPageLink.merchantIban || urlEmbedParams.merchantIban,
         merchantBi: hostedPageLink.merchantBi || urlEmbedParams.merchantBi,
         merchantExpress: hostedPageLink.merchantExpress || urlEmbedParams.merchantExpress,
+        publicCheckoutToken: urlEmbedParams.publicCheckoutToken,
         productName: hostedPageLink.productName || urlEmbedParams.productName,
         description: hostedPageLink.description || urlEmbedParams.description,
         amount: hostedPageLink.amount ?? urlEmbedParams.amount,
@@ -1109,6 +1111,8 @@ export default function App() {
         merchantIban={embedParams.merchantIban}
         merchantBi={embedParams.merchantBi}
         merchantExpress={embedParams.merchantExpress}
+        publicCheckoutToken={embedParams.publicCheckoutToken}
+        paymentLinkSlug={urlEmbedParams?.paySlug || undefined}
         productName={embedParams.productName}
         description={embedParams.description}
         amount={embedParams.amount}
@@ -1125,45 +1129,6 @@ export default function App() {
         redirectUrl={embedParams.redirectUrl}
         feePercent={systemSettings.feePercent}
         gateway={systemSettings.gateway}
-        onPaymentRecorded={(res, details) => {
-          const { feeAmount, netAmount } = calculateFeeBreakdown(
-            details.amount,
-            systemSettings.feePercent / 100,
-          );
-          const checkoutNow = new Date();
-          const checkoutEventDateTime = res.eventDateTime || formatEventDateTime(checkoutNow);
-          void pagueiBackend.admin.addGlobalTransaction({
-            id: `emb-${Date.now()}`,
-            merchantId: embedParams.merchantId,
-            merchantName: embedParams.merchantName,
-            gatewayTransactionId: res.transactionId,
-            entity: res.entity,
-            referenceNumber: res.referenceNumber,
-            invoiceUrl: res.invoiceUrl,
-            reference: res.externalReference,
-            customer: details.customer,
-            phone: details.phone,
-            product: details.product,
-            channel: 'Embed / iFrame',
-            grossAmount: details.amount,
-            feeAmount,
-            netAmount,
-            status: res.success ? 'Pendente' : 'Falhado',
-            statusReason: res.success
-              ? 'Aguardando confirmação automática via webhook'
-              : res.rawMessage || 'Pagamento recusado no checkout',
-            confirmedBy: 'pendente',
-            timestampLabel: checkoutEventDateTime,
-            createdAtIso: res.recordedAt || checkoutNow.toISOString(),
-            periodBucket: 'hoje',
-          });
-          void pagueiBackend.logs.append(
-            res.success ? 'info' : 'error',
-            'gateway',
-            `Checkout ${res.externalReference}: ${details.product} (${formatKwanza(details.amount)})`,
-            `${checkoutEventDateTime} · Cliente: ${details.customer} · Loja: ${embedParams.merchantName}`,
-          );
-        }}
       />
       </Suspense>
     );
