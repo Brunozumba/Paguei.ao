@@ -680,8 +680,7 @@ export async function reconcilePaymentFromProviderWebhook(params: {
 
   if (!payment) return { matched: false };
 
-  // MoMenu sends payment.confirmed and invoice.created as separate events.
-  // Do not repeat ledger, merchant webhook or email side effects for the same final state.
+  // Do not repeat ledger, merchant webhook or email side effects for the same final payment state.
   if (payment.status === params.status || (payment.status === 'succeeded' && params.status === 'failed')) {
     if (params.invoiceUrl && params.invoiceUrl !== payment.invoiceUrl) {
       if (db) {
