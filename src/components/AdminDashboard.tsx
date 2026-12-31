@@ -1116,6 +1116,10 @@ export function AdminDashboard({
                     <h2 className="font-display text-base font-extrabold">
                       Parâmetros de Taxa &amp; Liquidação Direta
                     </h2>
+                    <p className="text-[11px] leading-relaxed text-zinc-500">
+                      A chave da API MoMenu e o segredo do webhook são credenciais do servidor, separados do IBAN guardado aqui.
+                      São lidos de MOMENU_API_KEY e MOMENU_WEBHOOK_SECRET nas Secrets do Google AI Studio; nunca são obtidos dos dados bancários do comerciante.
+                    </p>
 
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                       <div>
