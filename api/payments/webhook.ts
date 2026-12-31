@@ -7,8 +7,7 @@ import {
 } from '../_lib/webhookCore.ts';
 
 /**
- * Express / Node handler: GET / POST /api/payments/webhook (and /api/momenu/webhook)
- * Signed HMAC-SHA256 webhook receiver using raw request bytes.
+ * Provider-neutral webhook endpoint. Preserves raw request bytes for signature verification.
  */
 export const config = {
   api: {
