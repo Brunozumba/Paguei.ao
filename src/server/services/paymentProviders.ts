@@ -235,12 +235,165 @@ export class SandboxProviderAdapter implements PaymentProviderAdapter {
   }
 }
 
+
+let cachedIziPayToken = '';
+let cachedIziPayTokenExpiresAt = 0;
+
+export class IziPayProviderAdapter implements PaymentProviderAdapter {
+  readonly code = 'izi_pay';
+  readonly supportsSplit = false;
+  readonly supportsRefunds = false;
+
+  constructor(
+    private readonly config = getEnvConfig(),
+    private readonly fetcher: typeof fetch = fetch,
+  ) {}
+
+  private get baseUrl(): string {
+    const parsed = new URL(this.config.iziPayBaseUrl);
+    if (this.config.isProd && parsed.protocol !== 'https:') throw new Error('IZIPAY_HTTPS_REQUIRED');
+    return this.config.iziPayBaseUrl.replace(/\/+$/, '');
+  }
+
+  private async accessToken(): Promise<string> {
+    if (cachedIziPayToken && cachedIziPayTokenExpiresAt > Date.now() + 30000) return cachedIziPayToken;
+    if (!this.config.iziPayClientId || !this.config.iziPayClientSecret) throw new Error('IZIPAY_CREDENTIALS_MISSING');
+    const form = new URLSearchParams({
+      grant_type: 'client_credentials',
+      client_id: this.config.iziPayClientId,
+      client_secret: this.config.iziPayClientSecret,
+      scope: this.config.iziPayScope,
+    });
+    const response = await this.fetcher(`${this.baseUrl}/connect/token`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json' },
+      body: form.toString(),
+      signal: AbortSignal.timeout(this.config.paymentProviderTimeoutMs),
+    });
+    const body = safeObject(await response.json().catch(() => ({})));
+    if (!response.ok || typeof body.access_token !== 'string') throw new Error('IZIPAY_AUTHENTICATION_FAILED');
+    cachedIziPayToken = body.access_token;
+    const expiresIn = Math.max(60, Number(body.expires_in) || 3600);
+    cachedIziPayTokenExpiresAt = Date.now() + expiresIn * 1000;
+    return cachedIziPayToken;
+  }
+
+  async createPayment(input: ProviderCreatePaymentInput): Promise<ProviderCreatePaymentResult> {
+    if (!this.config.iziPayClientId || !this.config.iziPayClientSecret) {
+      return { ok: false, providerCode: this.code, status: 'failed', splitConfirmedByProvider: false,
+        failureCode: 'PROVIDER_CREDENTIALS_MISSING', failureMessage: 'As credenciais do fornecedor não estão configuradas no servidor.' };
+    }
+    try {
+      const token = await this.accessToken();
+      const isReference = input.methodCode === 'bank_reference';
+      const phone = input.customerPhone.replace(/\D/g, '').replace(/^244/, '').slice(-9);
+      const metadata: Record<string, unknown> = {
+        description: input.productName,
+        idempotencyKey: input.idempotencyKey,
+        custom: { pagueiReference: input.reference, merchantId: input.merchantId },
+      };
+      const payload: Record<string, unknown> = {
+        paymentType: isReference ? 'PPR' : 'GPO',
+        amount: input.amountAoa,
+        currency: 'AOA',
+        metadata: isReference
+          ? { ...metadata, referenceType: 'Dynamic', customerName: input.customerName, customerTelephone: phone, documentNumber: input.customerNif }
+          : { ...metadata, paymentMethod: 'onetimepurchase', phoneNumber: phone },
+      };
+      if (!isReference) payload.reference = input.reference;
+
+      const response = await this.fetcher(`${this.baseUrl}/api/payments`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify(payload),
+        signal: AbortSignal.timeout(this.config.paymentProviderTimeoutMs),
+      });
+      const body = safeObject(await response.json().catch(() => ({})));
+      if (response.status === 401 || response.status === 403) {
+        cachedIziPayToken = '';
+        cachedIziPayTokenExpiresAt = 0;
+        return { ok: false, providerCode: this.code, status: 'failed', splitConfirmedByProvider: false,
+          failureCode: 'PROVIDER_AUTH_REJECTED', failureMessage: 'O fornecedor recusou as credenciais ou a autorização do comerciante.' };
+      }
+      if (response.status >= 500 || response.status === 408 || response.status === 429) {
+        return { ok: false, providerCode: this.code, status: 'pending', splitConfirmedByProvider: false,
+          failureCode: 'PROVIDER_RESULT_UNKNOWN', failureMessage: 'O resultado não foi confirmado pelo fornecedor. Consulte o estado antes de tentar novamente.' };
+      }
+      if (!response.ok || body.errorCode || body.status === 'Failed') {
+        return { ok: false, providerCode: this.code, providerTransactionId: String(body.internalId || body.id || ''),
+          status: 'failed', splitConfirmedByProvider: false,
+          failureCode: String(body.errorCode || `HTTP_${response.status}`),
+          failureMessage: String(body.errorMessage || 'O fornecedor recusou o pagamento.') };
+      }
+      const rawStatus = String(body.status || 'Pending');
+      const normalized = normalizeStatus(rawStatus);
+      const id = body.internalId || body.id || body.providerId;
+      if (!id) {
+        return { ok: false, providerCode: this.code, status: 'pending', splitConfirmedByProvider: false,
+          failureCode: 'PROVIDER_RESPONSE_UNRECOGNIZED', failureMessage: 'A resposta não incluiu um identificador de pagamento; é necessária reconciliação.' };
+      }
+      const additional = safeObject(body.additionalData);
+      return {
+        ok: normalized !== 'failed',
+        providerCode: this.code,
+        providerTransactionId: String(id),
+        status: normalized === 'succeeded' ? 'succeeded' : normalized === 'failed' || normalized === 'cancelled' ? 'failed' : 'pending',
+        entityCode: typeof body.entity === 'string' ? body.entity : undefined,
+        atmReferenceNumber: typeof body.reference === 'string' ? body.reference : undefined,
+        invoiceUrl: typeof (body.paymentUrl || body.deepLink) === 'string' ? String(body.paymentUrl || body.deepLink) : undefined,
+        splitConfirmedByProvider: false,
+        failureCode: typeof body.errorCode === 'string' ? body.errorCode : undefined,
+        failureMessage: typeof body.errorMessage === 'string' ? body.errorMessage : undefined,
+      };
+    } catch (error) {
+      const message = error instanceof Error ? error.message : '';
+      const isAuth = message === 'IZIPAY_CREDENTIALS_MISSING' || message === 'IZIPAY_AUTHENTICATION_FAILED';
+      return { ok: false, providerCode: this.code, status: isAuth ? 'failed' : 'pending', splitConfirmedByProvider: false,
+        failureCode: isAuth ? 'PROVIDER_AUTH_REJECTED' : 'PROVIDER_RESULT_UNKNOWN',
+        failureMessage: isAuth ? 'Não foi possível autenticar no fornecedor. Verifique as credenciais.' : 'Não foi possível confirmar a resposta do fornecedor. Não repita a cobrança; consulte o estado pela referência.' };
+    }
+  }
+
+  async getPayment(providerTransactionId: string): Promise<ProviderStatusResult> {
+    try {
+      const token = await this.accessToken();
+      const response = await this.fetcher(`${this.baseUrl}/api/payments/${encodeURIComponent(providerTransactionId)}`, {
+        method: 'GET',
+        headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' },
+        signal: AbortSignal.timeout(this.config.paymentProviderTimeoutMs),
+      });
+      if (!response.ok) return { ok: false, status: 'pending', failureReason: `HTTP_${response.status}` };
+      const body = safeObject(await response.json());
+      const status = normalizeStatus(body.status);
+      return { ok: true, status, invoiceUrl: typeof body.paymentUrl === 'string' ? body.paymentUrl : undefined };
+    } catch {
+      return { ok: false, status: 'pending', failureReason: 'PROVIDER_STATUS_UNAVAILABLE' };
+    }
+  }
+
+  async cancelPayment(): Promise<{ ok: boolean; message: string }> {
+    return { ok: false, message: 'O cancelamento deste tipo de pagamento não está disponível neste adaptador.' };
+  }
+
+  async refundPayment(): Promise<ProviderRefundResult> {
+    return { ok: false, supported: false, status: 'failed', message: 'Os reembolsos devem ser reconciliados e tratados pelo canal acordado com o fornecedor.' };
+  }
+}
+
 export function getPaymentAdapterForEnvironment(environment: 'test' | 'live'): PaymentProviderAdapter {
-  return environment === 'live' ? new HttpJsonPaymentProviderAdapter() : new SandboxProviderAdapter();
+  if (environment !== 'live') return new SandboxProviderAdapter();
+  const config = getEnvConfig();
+  return config.paymentProviderCode === 'izi_pay'
+    ? new IziPayProviderAdapter(config)
+    : new HttpJsonPaymentProviderAdapter(config);
 }
 
 export function isLivePaymentProviderConfigured(): boolean {
   const config = getEnvConfig();
+  if (config.paymentProviderCode === 'izi_pay') {
+    try { return Boolean(config.iziPayClientId && config.iziPayClientSecret && config.iziPayWebhookSecret && new URL(config.iziPayBaseUrl).protocol === 'https:'); }
+    catch { return false; }
+  }
   if (!config.paymentProviderApiKey || !config.paymentProviderBaseUrl || !config.paymentProviderCreatePath || !config.paymentProviderStatusPath || !config.paymentProviderWebhookSecret) {
     return false;
   }
