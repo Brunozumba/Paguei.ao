@@ -32,6 +32,7 @@ export interface ProviderCreatePaymentResult {
   splitStatus?: 'pending' | 'processing' | 'completed' | 'partial' | 'failed';
   failureCode?: string;
   failureMessage?: string;
+  providerMetadata?: Record<string, unknown>;
 }
 
 export interface ProviderStatusResult {
@@ -345,6 +346,11 @@ export class IziPayProviderAdapter implements PaymentProviderAdapter {
         atmReferenceNumber: typeof body.reference === 'string' ? body.reference : undefined,
         invoiceUrl: typeof (body.paymentUrl || body.deepLink) === 'string' ? String(body.paymentUrl || body.deepLink) : undefined,
         splitConfirmedByProvider: false,
+        providerMetadata: {
+          internalId: typeof body.internalId === 'string' ? body.internalId : undefined,
+          id: typeof body.id === 'string' ? body.id : undefined,
+          providerId: typeof body.providerId === 'string' ? body.providerId : undefined,
+        },
         failureCode: typeof body.errorCode === 'string' ? body.errorCode : undefined,
         failureMessage: typeof body.errorMessage === 'string' ? body.errorMessage : undefined,
       };
