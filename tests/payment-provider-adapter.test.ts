@@ -5,6 +5,7 @@ import {
   HttpJsonPaymentProviderAdapter,
   IziPayProviderAdapter,
   clearIziPayTokenCacheForTests,
+  createPaymentWithProviderFallback,
   type ProviderCreatePaymentInput,
 } from '../src/server/services/paymentProviders.ts';
 
@@ -259,4 +260,103 @@ test('IZI Pay webhook HMAC verifies the exact raw body using Base64 signatures',
   assert.equal(verifyIziPayWebhook(secret, rawBody, signature), true);
   assert.equal(verifyIziPayWebhook('wrong-secret', rawBody, signature), false);
   assert.equal(verifyIziPayWebhook(secret, Buffer.from('different body'), signature), false);
+});
+
+test('provider fallback uses the secondary only after a definitive authentication rejection', async () => {
+  clearIziPayTokenCacheForTests();
+  const names = [
+    'NODE_ENV', 'PAYMENT_PROVIDER_CODE', 'PAYMENT_PROVIDER_FALLBACK_CODE',
+    'PAYMENT_PROVIDER_API_KEY', 'PAYMENT_PROVIDER_BASE_URL', 'PAYMENT_PROVIDER_CREATE_PATH',
+    'PAYMENT_PROVIDER_STATUS_PATH', 'PAYMENT_PROVIDER_AUTH_HEADER', 'PAYMENT_PROVIDER_AUTH_SCHEME',
+    'PAYMENT_PROVIDER_TIMEOUT_MS', 'PAYMENT_PROVIDER_WEBHOOK_SECRET',
+    'IZIPAY_BASE_URL', 'IZIPAY_CLIENT_ID', 'IZIPAY_CLIENT_SECRET', 'IZIPAY_SCOPE', 'IZIPAY_WEBHOOK_SECRET',
+  ];
+  const previous = new Map(names.map((name) => [name, process.env[name]]));
+  const originalFetch = globalThis.fetch;
+  const calls: string[] = [];
+  try {
+    process.env.NODE_ENV = 'test';
+    process.env.PAYMENT_PROVIDER_CODE = 'custom_http';
+    process.env.PAYMENT_PROVIDER_FALLBACK_CODE = 'izi_pay';
+    process.env.PAYMENT_PROVIDER_API_KEY = 'generic-test-key';
+    process.env.PAYMENT_PROVIDER_BASE_URL = 'https://generic.example.test';
+    process.env.PAYMENT_PROVIDER_CREATE_PATH = '/v1/payments';
+    process.env.PAYMENT_PROVIDER_STATUS_PATH = '/v1/payments/{id}';
+    process.env.PAYMENT_PROVIDER_AUTH_HEADER = 'Authorization';
+    process.env.PAYMENT_PROVIDER_AUTH_SCHEME = 'Bearer';
+    process.env.PAYMENT_PROVIDER_TIMEOUT_MS = '5000';
+    process.env.PAYMENT_PROVIDER_WEBHOOK_SECRET = 'generic-webhook-secret';
+    process.env.IZIPAY_BASE_URL = 'https://pay-sandbox.izipay.ao';
+    process.env.IZIPAY_CLIENT_ID = 'izi-client-id';
+    process.env.IZIPAY_CLIENT_SECRET = 'izi-client-secret';
+    process.env.IZIPAY_SCOPE = 'izi-api';
+    process.env.IZIPAY_WEBHOOK_SECRET = 'izi-webhook-secret';
+    globalThis.fetch = async (url) => {
+      const target = String(url);
+      calls.push(target);
+      if (target === 'https://generic.example.test/v1/payments') {
+        return new Response(JSON.stringify({ error: 'unauthorized' }), { status: 401 });
+      }
+      if (target.endsWith('/connect/token')) {
+        return new Response(JSON.stringify({ access_token: 'fallback-token', expires_in: 3600 }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ id: 'izi-id', internalId: 'izi-internal', status: 'Pending' }), { status: 201 });
+    };
+    const result = await createPaymentWithProviderFallback(paymentInput);
+    assert.equal(result.ok, true);
+    assert.equal(result.providerCode, 'izi_pay');
+    assert.equal(calls[0], 'https://generic.example.test/v1/payments');
+    assert.ok(calls.some((url) => url.endsWith('/connect/token')));
+    assert.ok(calls.some((url) => url.endsWith('/api/payments')));
+  } finally {
+    globalThis.fetch = originalFetch;
+    for (const name of names) {
+      const value = previous.get(name);
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+    clearIziPayTokenCacheForTests();
+  }
+});
+
+test('provider fallback never retries another provider after an ambiguous timeout', async () => {
+  const names = [
+    'NODE_ENV', 'PAYMENT_PROVIDER_CODE', 'PAYMENT_PROVIDER_FALLBACK_CODE',
+    'PAYMENT_PROVIDER_API_KEY', 'PAYMENT_PROVIDER_BASE_URL', 'PAYMENT_PROVIDER_CREATE_PATH',
+    'PAYMENT_PROVIDER_STATUS_PATH', 'PAYMENT_PROVIDER_WEBHOOK_SECRET',
+    'IZIPAY_CLIENT_ID', 'IZIPAY_CLIENT_SECRET', 'IZIPAY_WEBHOOK_SECRET',
+  ];
+  const previous = new Map(names.map((name) => [name, process.env[name]]));
+  const originalFetch = globalThis.fetch;
+  const calls: string[] = [];
+  try {
+    process.env.NODE_ENV = 'test';
+    process.env.PAYMENT_PROVIDER_CODE = 'custom_http';
+    process.env.PAYMENT_PROVIDER_FALLBACK_CODE = 'izi_pay';
+    process.env.PAYMENT_PROVIDER_API_KEY = 'generic-test-key';
+    process.env.PAYMENT_PROVIDER_BASE_URL = 'https://generic.example.test';
+    process.env.PAYMENT_PROVIDER_CREATE_PATH = '/v1/payments';
+    process.env.PAYMENT_PROVIDER_STATUS_PATH = '/v1/payments/{id}';
+    process.env.PAYMENT_PROVIDER_WEBHOOK_SECRET = 'generic-webhook-secret';
+    process.env.IZIPAY_CLIENT_ID = 'izi-client-id';
+    process.env.IZIPAY_CLIENT_SECRET = 'izi-client-secret';
+    process.env.IZIPAY_WEBHOOK_SECRET = 'izi-webhook-secret';
+    globalThis.fetch = async (url) => {
+      calls.push(String(url));
+      throw new Error('simulated timeout');
+    };
+    const result = await createPaymentWithProviderFallback(paymentInput);
+    assert.equal(result.ok, false);
+    assert.equal(result.status, 'pending');
+    assert.equal(result.failureCode, 'PROVIDER_RESULT_UNKNOWN');
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0], 'https://generic.example.test/v1/payments');
+  } finally {
+    globalThis.fetch = originalFetch;
+    for (const name of names) {
+      const value = previous.get(name);
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+  }
 });
