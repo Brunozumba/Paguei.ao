@@ -103,6 +103,7 @@ export default function App() {
 
     return {
       paySlug: paySlug || null,
+      publicCheckoutToken: sp.get('checkout_token') || undefined,
       merchantName: sp.get('merchant') || 'Loja PAGUEI! Angola',
       merchantId: sp.get('merchantId') || 'mrc_paguei_embed',
       merchantIban: sp.get('iban') || undefined,
@@ -153,6 +154,7 @@ export default function App() {
         merchantIban: hostedPageLink.merchantIban || urlEmbedParams.merchantIban,
         merchantBi: hostedPageLink.merchantBi || urlEmbedParams.merchantBi,
         merchantExpress: hostedPageLink.merchantExpress || urlEmbedParams.merchantExpress,
+        publicCheckoutToken: urlEmbedParams.publicCheckoutToken,
         productName: hostedPageLink.productName || urlEmbedParams.productName,
         description: hostedPageLink.description || urlEmbedParams.description,
         amount: hostedPageLink.amount ?? urlEmbedParams.amount,
@@ -1109,6 +1111,8 @@ export default function App() {
         merchantIban={embedParams.merchantIban}
         merchantBi={embedParams.merchantBi}
         merchantExpress={embedParams.merchantExpress}
+        publicCheckoutToken={embedParams.publicCheckoutToken}
+        paymentLinkSlug={urlEmbedParams?.paySlug || undefined}
         productName={embedParams.productName}
         description={embedParams.description}
         amount={embedParams.amount}
