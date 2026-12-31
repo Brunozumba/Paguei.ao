@@ -74,7 +74,7 @@ export async function handlePaymentHealth(req: ServerRequest, res: ServerRespons
   const providerConfigured = isLivePaymentProviderConfigured();
   const webhookSecretConfigured = [config.paymentProviderCode, config.paymentProviderFallbackCode].some((code) =>
     code === 'izi_pay'
-      ? Boolean(config.iziPayWebhookSecret)
+      ? Boolean(config.iziPayWebhookSecret || config.iziPayWebhookAccessKey)
       : code === 'appy_pay'
         ? Boolean(config.appyPayWebhookUsername && config.appyPayWebhookPassword)
         : code === 'custom_http'
