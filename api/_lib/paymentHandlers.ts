@@ -64,7 +64,7 @@ export async function handlePaymentHealth(req: ServerRequest, res: ServerRespons
     res.status(405).json({ ok: false, error: 'METHOD_NOT_ALLOWED' });
     return;
   }
-  let database = { configured: isNeonConfigured(), connected: false, latencyMs: undefined as number | undefined };
+  let database: { configured: boolean; connected: boolean; latencyMs?: number } = { configured: isNeonConfigured(), connected: false };
   try {
     database = await checkDatabaseHealth();
   } catch {
