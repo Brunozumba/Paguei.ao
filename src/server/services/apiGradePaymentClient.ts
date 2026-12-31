@@ -56,7 +56,7 @@ export function getApiGradePaymentConfig(): ApiGradeRuntimeConfig {
   const webhookSecret = (process.env.APIGRADE_WEBHOOK_SECRET || '').trim();
   const appId = (process.env.APIGRADE_APP_ID || 'paguei-ao-core').trim();
   const orgId = (process.env.APIGRADE_ORG_ID || 'paguei-ao').trim();
-  const appUrl = (process.env.APP_URL || process.env.BETTER_AUTH_URL || '').trim().replace(/\/+$/, '');
+  const appUrl = (process.env.APP_URL || process.env.BETTER_AUTH_URL || 'https://paguei.ai.studio').trim().replace(/\/+$/, '');
   const missing: string[] = [];
   try {
     const url = new URL(baseUrl);
@@ -190,7 +190,9 @@ export class ApiGradePaymentProviderAdapter implements PaymentProviderAdapter {
     const digits = input.customerPhone.replace(/\D/g, '');
     const localPhone = digits.startsWith('244') ? digits.slice(3) : digits;
     const settlement = input.merchantSettlement?.iban &&
-      /^AO\d{23}$/.test(input.merchantSettlement.iban.replace(/\s/g, '').toUpperCase())
+      /^AO\d{23}$/.test(input.merchantSettlement.iban.replace(/\s/g, '').toUpperCase()) &&
+      String(input.merchantSettlement.beneficiaryName || '').trim().length >= 2 &&
+      String(input.merchantSettlement.beneficiaryNif || '').replace(/[^A-Za-z0-9]/g, '').length >= 8
       ? {
           iban: input.merchantSettlement.iban.replace(/\s/g, '').toUpperCase(),
           beneficiaryName: input.merchantSettlement.beneficiaryName || '',
@@ -263,22 +265,62 @@ export class ApiGradePaymentProviderAdapter implements PaymentProviderAdapter {
         failureCode: asString(payment.failureCode) || undefined,
         failureMessage: asString(payment.failureMessage) || undefined,
       };
-    } catch (error) {
+    } catch {
+      // After a network timeout, recover the operation by the exact idempotency key.
+      // If the lookup is also unavailable, retain a synthetic lookup handle so the
+      // next Paguei status poll can resolve it without submitting a second POST.
+      const recovered = await this.lookupByIdempotency(input.idempotencyKey).catch(() => null);
+      if (recovered) return recovered;
       return {
-        ok: false, providerCode: this.code, status: 'pending',
+        ok: true, providerCode: this.code, providerTransactionId: `idem:${input.idempotencyKey}`, status: 'pending',
         splitConfirmedByProvider: false,
         failureCode: 'APIGRADE_RESULT_UNKNOWN',
-        failureMessage: error instanceof Error
-          ? 'A ligação ao APIGrade terminou sem confirmação. Não repita a cobrança; a mesma Idempotency-Key deve ser reutilizada.'
-          : 'O resultado no APIGrade não foi confirmado. Não repita a cobrança.',
+        failureMessage: 'O APIGrade não confirmou a resposta. A operação permanece pendente; o Paguei consultará automaticamente a mesma Idempotency-Key, sem criar uma nova cobrança.',
+        providerMetadata: { apiGradeIdempotencyKey: input.idempotencyKey, apiGradeOutcomeUnknown: true },
       };
     }
   }
 
+  private async lookupByIdempotency(idempotencyKey: string): Promise<ProviderCreatePaymentResult | null> {
+    const { response, body } = await apiGradeRequest({
+      path: `/api/v1/payments/by-idempotency/${encodeURIComponent(idempotencyKey)}`,
+      method: 'GET',
+      environment: this.apiEnvironment(),
+      fetcher: this.fetcher,
+    });
+    if (response.status === 404 || !response.ok || body.ok !== true) return null;
+    const payment = asObject(body.payment);
+    const id = asString(payment.id);
+    if (!id) return null;
+    const status = statusFromApiGrade(payment.status);
+    return {
+      ok: status !== 'failed',
+      providerCode: this.code,
+      providerTransactionId: id,
+      status: status === 'cancelled' ? 'failed' : status,
+      entityCode: asString(payment.entityCode) || undefined,
+      atmReferenceNumber: asString(payment.referenceNumber) || undefined,
+      invoiceUrl: asString(payment.invoiceUrl) || undefined,
+      splitConfirmedByProvider: payment.splitConfirmed === true,
+      failureCode: asString(payment.failureCode) || undefined,
+      failureMessage: asString(payment.failureMessage) || undefined,
+      providerMetadata: {
+        apiGradePaymentId: id,
+        apiGradeProviderCode: asString(payment.providerCode) || null,
+        apiGradeProviderTransactionId: asString(payment.providerTransactionId) || null,
+        apiGradeCallbackStatus: asString(payment.callbackStatus) || null,
+      },
+    };
+  }
+
   async getPayment(providerTransactionId: string): Promise<ProviderStatusResult> {
     try {
+      const byIdempotency = providerTransactionId.startsWith('idem:');
+      const lookupPath = byIdempotency
+        ? `/api/v1/payments/by-idempotency/${encodeURIComponent(providerTransactionId.slice(5))}`
+        : `/api/v1/payments/charges/${encodeURIComponent(providerTransactionId)}`;
       const { response, body } = await apiGradeRequest({
-        path: `/api/v1/payments/charges/${encodeURIComponent(providerTransactionId)}`,
+        path: lookupPath,
         method: 'GET',
         environment: this.apiEnvironment(),
         fetcher: this.fetcher,
