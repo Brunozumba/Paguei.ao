@@ -167,7 +167,7 @@ export class HttpJsonPaymentProviderAdapter implements PaymentProviderAdapter {
       }
       const status = normalizeStatus(body.status ?? data.status);
       return {
-        ok: true, providerCode: this.code, providerTransactionId: String(id), status,
+        ok: status !== 'failed' && status !== 'cancelled', providerCode: this.code, providerTransactionId: String(id), status: status === 'cancelled' ? 'failed' : status,
         entityCode: body.entity ? String(body.entity) : undefined,
         atmReferenceNumber: body.reference_number ? String(body.reference_number) : undefined,
         invoiceUrl: typeof (body.checkout_url ?? body.payment_url ?? data.checkout_url) === 'string'
