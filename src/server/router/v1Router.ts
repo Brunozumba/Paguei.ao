@@ -114,6 +114,7 @@ import {
   createPayment,
   getMerchantBalanceAndSettlements,
   getPaymentById,
+  findPaymentByReferenceOrProviderId,
   getTransactionById,
   listPayments,
   listTransactions,
@@ -1097,6 +1098,21 @@ export async function handleV1Route(
     // 4. PAYMENTS (/api/v1/payments & legacy alias /api/v1/charges)
     // ------------------------------------------------------------------------
     if (resource === 'payments' || resource === 'charges') {
+      if (sub1 === 'by-reference' && sub2 && method === 'GET') {
+        const ctx = await resolveAuthContext(req, {
+          allowApiKey: true,
+          allowOAuth: true,
+          requiredPermission: 'payments:read',
+          requireMerchant: true,
+        });
+        const payment = await findPaymentByReferenceOrProviderId({ reference: sub2 });
+        if (!payment || payment.merchantId !== ctx.merchant!.id) {
+          throw new ApiError(404, 'PAYMENT_NOT_FOUND', 'Pagamento não encontrado.');
+        }
+        const reconciled = await getPaymentById(ctx.merchant!.id, payment.id);
+        sendOk(res, { payment: reconciled });
+        return;
+      }
       if (!sub1 && method === 'POST') {
         const ctx = await resolveAuthContext(req, {
           allowApiKey: true,
