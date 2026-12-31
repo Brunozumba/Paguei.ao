@@ -659,6 +659,7 @@ export async function reconcilePaymentFromProviderWebhook(params: {
           sql`${schema.payments.metadata}->'provider'->>'providerId' = ${params.providerTransactionId}`,
           sql`${schema.payments.metadata}->'provider'->>'id' = ${params.providerTransactionId}`,
           sql`${schema.payments.metadata}->'provider'->>'internalId' = ${params.providerTransactionId}`,
+          sql`${schema.payments.metadata}->'provider'->>'merchantTransactionId' = ${params.providerTransactionId}`,
         ))
         .limit(1);
       payment = rows[0];
@@ -671,7 +672,8 @@ export async function reconcilePaymentFromProviderWebhook(params: {
           p.providerTransactionId === params.providerTransactionId ||
           String((p.metadata?.provider as Record<string, unknown> | undefined)?.providerId || '') === params.providerTransactionId ||
           String((p.metadata?.provider as Record<string, unknown> | undefined)?.id || '') === params.providerTransactionId ||
-          String((p.metadata?.provider as Record<string, unknown> | undefined)?.internalId || '') === params.providerTransactionId
+          String((p.metadata?.provider as Record<string, unknown> | undefined)?.internalId || '') === params.providerTransactionId ||
+          String((p.metadata?.provider as Record<string, unknown> | undefined)?.merchantTransactionId || '') === params.providerTransactionId
         ))
       ) {
         payment = p;
