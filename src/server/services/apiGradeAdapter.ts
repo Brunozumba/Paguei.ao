@@ -102,7 +102,8 @@ export function getApiGradeRuntimeConfig(): ApiGradeRuntimeConfig {
   const missing: string[] = [];
   if (!baseUrl) missing.push('APIGRADE_BASE_URL');
   else if (!isSafePublicWebhookUrl(baseUrl)) missing.push('APIGRADE_BASE_URL (must be public HTTPS)');
-  if (!process.env.APIGRADE_APP_ID?.trim()) missing.push('APIGRADE_APP_ID');
+  // The permanent PAGUEI! application ID has a safe, stable code default.
+  // APIGRADE_APP_ID may override it, but it is not a secret and need not be duplicated in runtime secrets.
   if (!serverSecret) missing.push('APIGRADE_SERVER_SECRET');
   if (!webhookSecret) missing.push('APIGRADE_WEBHOOK_SECRET');
   if (!protocolConfirmed) missing.push('APIGRADE_PROTOCOL_CONFIRMED=true');
