@@ -46,9 +46,10 @@ export function getPaymentApiKey(): string {
 }
 
 export function getWebhookSecret(): string {
-  // Prefer the webhook secret belonging to the dedicated PAGUEI! MoMenu API key.
-  // Keep the legacy variable as a fallback for older deployments.
   return (
+    process.env.IZIPAY_WEBHOOK_SECRET ||
+    process.env.PAYMENT_PROVIDER_WEBHOOK_SECRET ||
+    process.env.PAGUEI_WEBHOOK_SECRET ||
     process.env.MOMENU_API_KEY_WEBHOOK_SECRET ||
     process.env.MOMENU_WEBHOOK_SECRET ||
     process.env.PAYMENT_WEBHOOK_SECRET ||
