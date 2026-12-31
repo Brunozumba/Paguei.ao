@@ -1496,6 +1496,7 @@ export const pagueiBackend = {
       feePayer?: 'customer' | 'merchant';
       enabledMethods?: Array<'mcx' | 'reference'>;
       environment?: 'test' | 'live';
+      ttlDays?: number;
     }): Promise<{ token: string; expiresAt: string; environment: 'test' | 'live' }> {
       return v1Fetch('/api/v1/public/checkout-tokens', {
         method: 'POST',
