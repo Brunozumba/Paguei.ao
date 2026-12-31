@@ -71,7 +71,7 @@ export function createDefaultServerSystemSettings(): Record<string, unknown> {
       instantWithdraw: true,
       splitEnabled: true,
       defaultIva: 0,
-      webhookEndpointUrl: `${(process.env.APP_URL || 'https://paguei.ao').replace(/\/+$/, '')}/api/payments/webhook`,
+      webhookEndpointUrl: `${(process.env.APIGRADE_BASE_URL || '').replace(/\/+$/, '')}/api/webhooks/providers/${(process.env.PAYMENT_PROVIDER_CODE || 'momenu').split(',')[0].trim() || 'momenu'}`,
       webhookEvents: ['payment.confirmed', 'invoice.created', 'payment.failed'],
       authorizedDomains: ['paguei.ao'],
     },
