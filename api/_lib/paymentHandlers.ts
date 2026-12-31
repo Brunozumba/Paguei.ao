@@ -273,10 +273,10 @@ export async function handlePaymentMcx(req: ApiRequest, res: ApiResponse) {
     const nested = (parsed.data as Record<string, unknown> | undefined) ?? {};
 
     if (!upstream.ok || parsed.success === false) {
-      const errorCode = String(parsed.error || nested.error || `HTTP_${upstream.status}`);
+      const errorCode = String(parsed.code || parsed.errorCode || nested.code || nested.errorCode || (upstream.status === 401 ? 'INVALID_API_KEY' : upstream.status === 403 ? 'ACCESS_DENIED' : parsed.error || nested.error || `HTTP_${upstream.status}`));
       const upstreamMsg = translateGatewayError(
         errorCode,
-        String(parsed.message || nested.message || ''),
+        String(parsed.message || nested.message || parsed.error || nested.error || ''),
         'mcx',
       );
 
@@ -472,10 +472,10 @@ export async function handlePaymentReference(req: ApiRequest, res: ApiResponse) 
     const nested = (parsed.data as Record<string, unknown> | undefined) ?? {};
 
     if (!upstream.ok || parsed.success === false) {
-      const errorCode = String(parsed.error || nested.error || `HTTP_${upstream.status}`);
+      const errorCode = String(parsed.code || parsed.errorCode || nested.code || nested.errorCode || (upstream.status === 401 ? 'INVALID_API_KEY' : upstream.status === 403 ? 'ACCESS_DENIED' : parsed.error || nested.error || `HTTP_${upstream.status}`));
       const upstreamMsg = translateGatewayError(
         errorCode,
-        String(parsed.message || nested.message || ''),
+        String(parsed.message || nested.message || parsed.error || nested.error || ''),
         'reference',
       );
 
