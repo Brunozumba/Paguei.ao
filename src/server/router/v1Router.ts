@@ -109,6 +109,7 @@ import {
   OAUTH_SCOPES,
   revokeOAuthToken,
 } from '../services/oauthService.ts';
+import { isLivePaymentProviderConfigured } from '../services/paymentProviders.ts';
 import {
   cancelPayment,
   createPayment,
@@ -533,17 +534,9 @@ export async function handleHealthCheck(req: ServerRequest, res: ServerResponse)
     dbHealth = { configured: isNeonConfigured(), connected: false };
   }
 
-  const liveGatewayConfigured = Boolean(
-    (process.env.MOMENU_API_KEY || process.env.PAYMENT_GATEWAY_API_KEY || '').trim(),
-  );
-  const webhookSecretConfigured = Boolean(
-    (
-      process.env.MOMENU_API_KEY_WEBHOOK_SECRET ||
-      process.env.MOMENU_WEBHOOK_SECRET ||
-      process.env.PAYMENT_WEBHOOK_SECRET ||
-      ''
-    ).trim(),
-  );
+  const paymentProviderConfig = getEnvConfig();
+  const liveGatewayConfigured = isLivePaymentProviderConfigured();
+  const webhookSecretConfigured = Boolean(paymentProviderConfig.paymentProviderWebhookSecret);
 
   const sessionSecretConfigured = Boolean(
     (process.env.SESSION_SECRET || process.env.AUTH_SESSION_SECRET || process.env.BETTER_AUTH_SECRET || '').trim(),
@@ -571,6 +564,7 @@ export async function handleHealthCheck(req: ServerRequest, res: ServerResponse)
       sandbox: 'ready',
       liveGatewayConfigured,
       webhookSecretConfigured,
+      primaryProvider: paymentProviderConfig.paymentProviderCode,
     },
     auth: {
       betterAuthConfigured: isBetterAuthConfigured(),
