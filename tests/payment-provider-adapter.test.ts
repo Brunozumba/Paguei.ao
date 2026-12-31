@@ -469,12 +469,10 @@ test('AppyPay preflight returns an existing charge instead of creating a duplica
 });
 
 test('AppyPay callback Basic authentication validates configured credentials', async () => {
-  const crypto = await import('node:crypto');
   const { verifyAppyPayWebhook } = await import('../api/_lib/webhookCore.ts');
   const authorization = `Basic ${Buffer.from('webhook-user:webhook-password').toString('base64')}`;
   assert.equal(verifyAppyPayWebhook('webhook-user', 'webhook-password', authorization), true);
   assert.equal(verifyAppyPayWebhook('wrong-user', 'webhook-password', authorization), false);
   assert.equal(verifyAppyPayWebhook('webhook-user', 'wrong-password', authorization), false);
   assert.equal(verifyAppyPayWebhook('webhook-user', 'webhook-password', 'Bearer token'), false);
-  void crypto;
 });
