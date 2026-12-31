@@ -171,6 +171,10 @@ export function verifyAppyPayWebhook(username: string, password: string, authori
   return received.length === expected.length && crypto.timingSafeEqual(received, expected);
 }
 
+function webhookSuccessBody(providerCode: string, payload: Record<string, unknown>): Record<string, unknown> {
+  return providerCode === 'izi_pay' ? { ...payload, Success: true } : payload;
+}
+
 export async function handlePaymentWebhook(
   req: RawWebhookRequest,
   res: RawWebhookResponse,
@@ -183,7 +187,7 @@ export async function handlePaymentWebhook(
         ? Boolean(config.appyPayWebhookUsername && config.appyPayWebhookPassword)
         : Boolean(getWebhookSecretForProvider(code)),
     );
-    res.status(200).json({
+    res.status(200).json(webhookSuccessBody(config.paymentProviderCode || 'custom_http', {
       ok: true,
       service: serviceName,
       mode: 'production',
@@ -192,7 +196,7 @@ export async function handlePaymentWebhook(
       databaseConfigured: isNeonConfigured(),
       storageMode: getStorageMode(),
       events: ['webhook.test', 'payment.confirmed', 'payment.failed', 'payment.pending'],
-    });
+    }));
     return;
   }
 
@@ -315,14 +319,14 @@ export async function handlePaymentWebhook(
       'Webhook de teste verificado com assinatura HMAC-SHA256',
       `webhookId=${webhookId || 'n/a'} · ref=${merchantTransactionId || 'TEST'}`,
     );
-    res.status(200).json({
+    res.status(200).json(webhookSuccessBody(providerCode, {
       received: true,
       test: true,
       event: 'webhook.test',
       webhookId,
       merchantTransactionId,
       processedAt: new Date().toISOString(),
-    });
+    }));
     return;
   }
 
@@ -354,10 +358,10 @@ export async function handlePaymentWebhook(
         return;
       }
       if (current?.status === 'processed') {
-        res.status(200).json({
+        res.status(200).json(webhookSuccessBody(providerCode, {
           received: true, duplicate: true, webhookId,
           event: eventType || 'payment.status', processedAt: new Date().toISOString(),
-        });
+        }));
         return;
       }
       if (nonProductionWebhookReceipts.size >= 2000) {
@@ -398,10 +402,10 @@ export async function handlePaymentWebhook(
           return;
         }
         if (prior?.status === 'processed') {
-          res.status(200).json({
+          res.status(200).json(webhookSuccessBody(providerCode, {
             received: true, duplicate: true, webhookId,
             event: eventType || 'payment.status', processedAt: new Date().toISOString(),
-          });
+          }));
           return;
         }
         res.status(503).json({ received: false, error: 'WEBHOOK_ALREADY_PROCESSING', retry: true });
@@ -469,7 +473,7 @@ export async function handlePaymentWebhook(
     return;
   }
 
-  res.status(200).json({
+  res.status(200).json(webhookSuccessBody(providerCode, {
     received: true,
     event: normalizedEvent || 'payment.status',
     webhookId,
@@ -480,5 +484,5 @@ export async function handlePaymentWebhook(
     databaseUpdated: reconciled.matched,
     paymentId: reconciled.paymentId,
     processedAt: new Date().toISOString(),
-  });
+  }));
 }
