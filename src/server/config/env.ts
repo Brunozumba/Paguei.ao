@@ -95,20 +95,15 @@ export function getEnvConfig() {
     webhookSigningSecret:
       (process.env.WEBHOOK_SIGNING_SECRET || process.env.PAGUEI_WEBHOOK_SECRET || '').trim() ||
       deriveScopedSecret('webhook', ephemeralFallbackSecrets.webhook),
-    momenuApiKey: (process.env.MOMENU_API_KEY || process.env.PAYMENT_GATEWAY_API_KEY || '').trim(),
-    momenuApiBaseUrl: (
-      process.env.MOMENU_API_BASE_URL ||
-      process.env.MOMENU_BASE_URL ||
-      'https://api.momenu.online'
-    )
-      .trim()
-      .replace(/\/+$/, ''),
-    momenuWebhookSecret: (
-      process.env.MOMENU_API_KEY_WEBHOOK_SECRET ||
-      process.env.MOMENU_WEBHOOK_SECRET ||
-      process.env.PAYMENT_WEBHOOK_SECRET ||
-      ''
-    ).trim(),
+    paymentProviderCode: (process.env.PAYMENT_PROVIDER_CODE || 'custom_http').trim().toLowerCase(),
+    paymentProviderApiKey: (process.env.PAYMENT_PROVIDER_API_KEY || '').trim(),
+    paymentProviderBaseUrl: (process.env.PAYMENT_PROVIDER_BASE_URL || '').trim().replace(/\\/+$/, ''),
+    paymentProviderCreatePath: (process.env.PAYMENT_PROVIDER_CREATE_PATH || '').trim(),
+    paymentProviderStatusPath: (process.env.PAYMENT_PROVIDER_STATUS_PATH || '').trim(),
+    paymentProviderAuthHeader: (process.env.PAYMENT_PROVIDER_AUTH_HEADER || 'Authorization').trim(),
+    paymentProviderAuthScheme: (process.env.PAYMENT_PROVIDER_AUTH_SCHEME || 'Bearer').trim(),
+    paymentProviderWebhookSecret: (process.env.PAYMENT_PROVIDER_WEBHOOK_SECRET || process.env.PAGUEI_WEBHOOK_SECRET || '').trim(),
+    paymentProviderTimeoutMs: Math.min(60000, Math.max(3000, Number(process.env.PAYMENT_PROVIDER_TIMEOUT_MS || 20000) || 20000)),
     resendApiKey: (process.env.RESEND_API_KEY || '').trim(),
     resendFromEmail: (
       process.env.RESEND_FROM_EMAIL || 'PAGUEI! <onboarding@resend.dev>'
