@@ -236,8 +236,11 @@ export class SandboxProviderAdapter implements PaymentProviderAdapter {
 }
 
 
-let cachedIziPayToken = '';
-let cachedIziPayTokenExpiresAt = 0;
+const cachedIziPayTokens = new Map<string, { token: string; expiresAt: number }>();
+
+export function clearIziPayTokenCacheForTests(): void {
+  cachedIziPayTokens.clear();
+}
 
 export class IziPayProviderAdapter implements PaymentProviderAdapter {
   readonly code = 'izi_pay';
@@ -256,7 +259,9 @@ export class IziPayProviderAdapter implements PaymentProviderAdapter {
   }
 
   private async accessToken(): Promise<string> {
-    if (cachedIziPayToken && cachedIziPayTokenExpiresAt > Date.now() + 30000) return cachedIziPayToken;
+    const cacheKey = `${this.baseUrl}:${this.config.iziPayClientId}`;
+    const cached = cachedIziPayTokens.get(cacheKey);
+    if (cached && cached.expiresAt > Date.now() + 30000) return cached.token;
     if (!this.config.iziPayClientId || !this.config.iziPayClientSecret) throw new Error('IZIPAY_CREDENTIALS_MISSING');
     const form = new URLSearchParams({
       grant_type: 'client_credentials',
@@ -272,10 +277,9 @@ export class IziPayProviderAdapter implements PaymentProviderAdapter {
     });
     const body = safeObject(await response.json().catch(() => ({})));
     if (!response.ok || typeof body.access_token !== 'string') throw new Error('IZIPAY_AUTHENTICATION_FAILED');
-    cachedIziPayToken = body.access_token;
     const expiresIn = Math.max(60, Number(body.expires_in) || 3600);
-    cachedIziPayTokenExpiresAt = Date.now() + expiresIn * 1000;
-    return cachedIziPayToken;
+    cachedIziPayTokens.set(cacheKey, { token: body.access_token, expiresAt: Date.now() + expiresIn * 1000 });
+    return body.access_token;
   }
 
   async createPayment(input: ProviderCreatePaymentInput): Promise<ProviderCreatePaymentResult> {
@@ -310,8 +314,7 @@ export class IziPayProviderAdapter implements PaymentProviderAdapter {
       });
       const body = safeObject(await response.json().catch(() => ({})));
       if (response.status === 401 || response.status === 403) {
-        cachedIziPayToken = '';
-        cachedIziPayTokenExpiresAt = 0;
+        cachedIziPayTokens.delete(`${this.baseUrl}:${this.config.iziPayClientId}`);
         return { ok: false, providerCode: this.code, status: 'failed', splitConfirmedByProvider: false,
           failureCode: 'PROVIDER_AUTH_REJECTED', failureMessage: 'O fornecedor recusou as credenciais ou a autorização do comerciante.' };
       }
