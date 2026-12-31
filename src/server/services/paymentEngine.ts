@@ -221,6 +221,7 @@ export async function createPayment(params: {
     metadata: {
       ...(params.metadata ?? {}),
       splitConfirmedByProvider: providerRes.splitConfirmedByProvider,
+      ...(providerRes.providerMetadata ?? {}),
     },
     createdAt: now,
     updatedAt: now,
@@ -626,6 +627,7 @@ export async function reconcilePaymentFromProviderWebhook(params: {
   reference?: string;
   providerTransactionId?: string;
   status: 'succeeded' | 'failed';
+  amountAoa?: number;
   invoiceUrl?: string;
   splitStatus?: 'pending' | 'processing' | 'completed' | 'partial' | 'failed';
 }): Promise<{ matched: boolean; paymentId?: string; merchantId?: string }> {
@@ -665,8 +667,11 @@ export async function reconcilePaymentFromProviderWebhook(params: {
   }
 
   if (!payment) return { matched: false };
+  if (params.amountAoa !== undefined && (!Number.isFinite(params.amountAoa) || Math.round(params.amountAoa) !== payment.amountAoa)) {
+    throw new ApiError(409, 'WEBHOOK_AMOUNT_MISMATCH', 'O montante recebido do APIGrade não corresponde ao pagamento registado no Paguei.');
+  }
 
-  // MoMenu sends payment.confirmed and invoice.created as separate events.
+  // Provider callbacks may be delivered more than once. Do not repeat side effects.
   // Do not repeat ledger, merchant webhook or email side effects for the same final state.
   if (payment.status === params.status || (payment.status === 'succeeded' && params.status === 'failed')) {
     if (params.invoiceUrl && params.invoiceUrl !== payment.invoiceUrl) {
