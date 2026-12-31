@@ -43,7 +43,7 @@ export async function handlePaymentHealth(req: ApiRequest, res: ApiResponse) {
     req.query?.probe === '1' ||
     (typeof req.url === 'string' && req.url.includes('probe=1'));
 
-  let upstreamAuth: 'valid' | 'invalid_key' | 'unreachable' | 'skipped' = 'skipped';
+  let upstreamAuth: 'valid' | 'invalid_key' | 'access_denied' | 'unreachable' | 'skipped' = 'skipped';
   let upstreamStatus: number | undefined;
 
   if (wantsProbe && apiKeyConfigured) {
@@ -58,7 +58,10 @@ export async function handlePaymentHealth(req: ApiRequest, res: ApiResponse) {
       );
       upstreamStatus = probeRes.status;
       upstreamAuth =
-        probeRes.status === 401 || probeRes.status === 403 ? 'invalid_key' : 'valid';
+        probeRes.status === 401 ? 'invalid_key'
+          : probeRes.status === 403 ? 'access_denied'
+            : probeRes.status >= 500 ? 'unreachable'
+              : 'valid';
     } catch {
       upstreamAuth = 'unreachable';
     }
@@ -70,10 +73,14 @@ export async function handlePaymentHealth(req: ApiRequest, res: ApiResponse) {
     databaseConfigured &&
     databaseConnected &&
     storageMode === 'neon-postgres' &&
-    upstreamAuth !== 'invalid_key';
+    upstreamAuth === 'valid';
 
   const missing: string[] = [];
   if (!apiKeyConfigured) missing.push('MOMENU_API_KEY');
+  else if (upstreamAuth === 'invalid_key') missing.push('MOMENU_API_KEY_INVALID');
+  else if (upstreamAuth === 'access_denied') missing.push('MOMENU_ACCESS_DENIED');
+  else if (upstreamAuth === 'skipped') missing.push('MOMENU_AUTHENTICATION_NOT_TESTED');
+  else if (upstreamAuth === 'unreachable') missing.push('MOMENU_API_UNREACHABLE');
   if (!webhookSecretConfigured) missing.push('MOMENU_WEBHOOK_SECRET');
   if (!databaseConfigured) missing.push('DATABASE_URL');
   else if (!databaseConnected) missing.push('NEON_DATABASE_CONNECTION');
@@ -98,7 +105,13 @@ export async function handlePaymentHealth(req: ApiRequest, res: ApiResponse) {
     missing,
     message:
       upstreamAuth === 'invalid_key'
-        ? 'A chave de pagamentos configurada no servidor foi recusada pelo fornecedor (HTTP 401). Atualize a chave de produção.'
+        ? 'A MoMenu devolveu HTTP 401 INVALID_API_KEY. A chave configurada no servidor é desconhecida ou está desactivada. Os dados bancários do comerciante no Paguei não substituem esta chave.'
+        : upstreamAuth === 'access_denied'
+        ? 'A MoMenu devolveu HTTP 403. A chave chegou ao fornecedor, mas a conta, o domínio autorizado ou a permissão da operação foi recusada. Verifique o portal MoMenu.'
+        : upstreamAuth === 'unreachable'
+        ? 'O servidor do Paguei não conseguiu validar a API MoMenu. O serviço pode estar indisponível ou a ligação expirou.'
+        : upstreamAuth === 'skipped'
+        ? 'A API Key existe, mas ainda não foi validada. Execute a verificação de ligação sem criar uma cobrança.'
         : !databaseConnected
         ? 'A base de dados Neon não está acessível. Nenhuma cobrança deve ser iniciada.'
         : ready
