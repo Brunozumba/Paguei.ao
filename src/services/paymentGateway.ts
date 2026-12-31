@@ -263,7 +263,7 @@ async function createPaymentThroughCore(
 
     return {
       success: status !== 'failed', mode: 'production', method,
-      transactionId: providerTransactionId, externalReference: String(payment.reference || reference),
+      transactionId: String(payment.id || providerTransactionId), externalReference: String(payment.reference || reference),
       status, chargedAmount, systemFeeAmount, merchantFeeAmount: 0, merchantNetAmount,
       invoiceUrl, entity, referenceNumber,
       recordedInNeon: payment.environment === 'live',
@@ -323,32 +323,48 @@ export async function checkPaymentStatus(
   transactionId?: string,
   reference?: string,
 ): Promise<PaymentStatusResponse> {
-  const params = new URLSearchParams();
-  if (transactionId) params.set('transactionId', transactionId);
-  if (reference) params.set('reference', reference);
-
-  try {
-    const response = await fetch(`/api/payments/status?${params.toString()}`, {
-      method: 'GET',
-      headers: { Accept: 'application/json' },
-    });
-    const contentType = response.headers.get('content-type') || '';
-    if (!contentType.includes('application/json')) {
-      return {
-        ok: false,
-        status: 'open',
-        settlementStatus: 'Pendente',
-        message: 'Servidor de verificação indisponível.',
-      };
-    }
-    return (await response.json()) as PaymentStatusResponse;
-  } catch {
+  if (!transactionId) {
     return {
       ok: false,
       status: 'open',
       settlementStatus: 'Pendente',
-      message: 'Não foi possível verificar o estado do pagamento neste momento.',
+      reference,
+      message: 'É necessário o identificador interno do pagamento para consultar o estado.',
     };
+  }
+  try {
+    const response = await fetch(`/api/v1/payments/${encodeURIComponent(transactionId)}`, {
+      method: 'GET',
+      headers: { Accept: 'application/json' },
+      credentials: 'same-origin',
+    });
+    const body = await response.json() as {
+      ok?: boolean;
+      error?: { message?: string };
+      data?: { payment?: Record<string, unknown> };
+    };
+    const payment = body.data?.payment;
+    if (!response.ok || !body.ok || !payment) {
+      return { ok: false, status: 'open', settlementStatus: 'Pendente', reference,
+        message: body.error?.message || 'Não foi possível consultar o pagamento.' };
+    }
+    const raw = String(payment.status || 'pending').toLowerCase();
+    const paid = raw === 'succeeded';
+    const failed = raw === 'failed';
+    return {
+      ok: true,
+      status: paid ? 'paid' : failed ? 'failed' : 'open',
+      settlementStatus: paid ? 'Liquidado' : failed ? 'Estornado' : 'Pendente',
+      reference: String(payment.reference || reference || ''),
+      transactionId: String(payment.id || transactionId),
+      invoiceUrl: typeof payment.invoiceUrl === 'string' ? payment.invoiceUrl : undefined,
+      paidAt: paid && payment.updatedAt ? String(payment.updatedAt) : undefined,
+      failureReason: typeof payment.failureReason === 'string' ? payment.failureReason : undefined,
+      message: paid ? 'Pagamento confirmado.' : failed ? 'Pagamento recusado.' : 'Pagamento ainda pendente.',
+    };
+  } catch {
+    return { ok: false, status: 'open', settlementStatus: 'Pendente', reference,
+      message: 'Não foi possível verificar o estado do pagamento. Não repita a cobrança.' };
   }
 }
 
