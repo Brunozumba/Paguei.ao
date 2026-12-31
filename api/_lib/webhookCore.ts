@@ -278,16 +278,17 @@ export async function handlePaymentWebhook(
   const eventType = String(payload.event || payload.type || getHeader(req, 'x-izi-event-type')).trim();
   const metadata = payload.metadata && typeof payload.metadata === 'object' ? payload.metadata as Record<string, unknown> : {};
   const custom = metadata.custom && typeof metadata.custom === 'object' ? metadata.custom as Record<string, unknown> : {};
+  const referenceObject = safeObject(payload.reference);
   const rawReference = typeof payload.reference === 'string'
     ? payload.reference
-    : String((payload.reference as Record<string, unknown> | undefined)?.reference || '');
+    : String(referenceObject.reference || referenceObject.referenceNumber || '');
   const merchantTransactionId = String(custom.pagueiReference || payload.merchantTransactionId || rawReference).trim();
   const operationId = String(payload.operationId || payload.internalId || payload.paymentId || payload.id || '').trim();
   const transactionId = String(
     providerCode === 'appy_pay'
       ? payload.merchantTransactionId || payload.id || operationId
       : payload.providerTransactionId || payload.providerId || payload.transactionId ||
-        payload.ekwanzaTransactionId || payload.id || payload.paymentId || operationId || '',
+        payload.ekwanzaTransactionId || payload.id || referenceObject.id || payload.paymentId || operationId || '',
   ).trim();
   const responseStatus = payload.responseStatus && typeof payload.responseStatus === 'object'
     ? payload.responseStatus as Record<string, unknown>
