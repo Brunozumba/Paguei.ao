@@ -529,6 +529,10 @@ export interface PaymentSystemHealth {
   apiKeyConfigured: boolean;
   webhookSecretConfigured: boolean;
   databaseConfigured: boolean;
+  databaseConnected?: boolean;
+  databaseLatencyMs?: number;
+  upstreamAuth?: 'valid' | 'invalid_key' | 'access_denied' | 'unreachable' | 'skipped';
+  upstreamStatus?: number;
   storageMode?: 'neon-postgres' | 'memory-dev';
   authorizedDomainsConfigured: boolean;
   webhooks: {
@@ -543,9 +547,9 @@ export interface PaymentSystemHealth {
 /**
  * Queries `/api/payments/health` to inspect live server payment & webhook readiness.
  */
-export async function fetchPaymentSystemHealth(): Promise<PaymentSystemHealth | null> {
+export async function fetchPaymentSystemHealth(probe = false): Promise<PaymentSystemHealth | null> {
   try {
-    const response = await fetch('/api/payments/health', {
+    const response = await fetch(`/api/payments/health${probe ? '?probe=1' : ''}`, {
       method: 'GET',
       headers: { Accept: 'application/json' },
     });
