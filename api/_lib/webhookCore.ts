@@ -117,7 +117,7 @@ function parseWebhookTimestampMs(raw: string): number {
   return Date.parse(trimmed);
 }
 
-export function mapMoMenuPaymentStatus(
+export function mapProviderPaymentStatus(
   eventType: string,
   operationStatus: string,
 ): { status: 'Liquidado' | 'Falhado' | null; event: string } {
@@ -143,8 +143,7 @@ export function verifySignedWebhook(
 ): boolean {
   if (!secret || !signature || !timestamp || signature.length > 256) return false;
 
-  // MoMenu contract: HMAC-SHA256(secret, timestamp + "." + exact raw body).
-  // A raw-body-only or shared-secret-header fallback is deliberately rejected.
+  // Generic timestamped HMAC-SHA256 contract for providers that use this signature format.
   const timestampMs = parseWebhookTimestampMs(timestamp);
   if (!Number.isFinite(timestampMs)) return false;
   if (Math.abs(Date.now() - timestampMs) > TIMESTAMP_TOLERANCE_MS) return false;
@@ -176,7 +175,7 @@ export async function handlePaymentWebhook(
       ok: true,
       service: serviceName,
       mode: 'production',
-      signature: 'HMAC-SHA256',
+      signature: getEnvConfig().paymentProviderCode === 'izi_pay' ? 'HMAC-SHA256-BASE64' : 'HMAC-SHA256',
       secretConfigured,
       databaseConfigured: isNeonConfigured(),
       storageMode: getStorageMode(),
@@ -220,7 +219,7 @@ export async function handlePaymentWebhook(
     iziSignature ||
     getHeader(req, 'x-webhook-signature') ||
     getHeader(req, 'x-paguei-signature') ||
-    getHeader(req, 'x-momenu-signature');
+    '';
   const authenticated = providerCode === 'izi_pay'
     ? verifyIziPayWebhook(secret, rawBody, iziSignature)
     : verifySignedWebhook(secret, rawBody, timestamp, signature);
@@ -389,7 +388,7 @@ export async function handlePaymentWebhook(
   }
 
   // Normalize provider-specific status values. Only an explicit completed/paid state settles funds.
-  const { status: nextStatus, event: normalizedEvent } = mapMoMenuPaymentStatus(eventType, operationStatus);
+  const { status: nextStatus, event: normalizedEvent } = mapProviderPaymentStatus(eventType, operationStatus);
 
   let reconciled: { matched: boolean; paymentId?: string; merchantId?: string } = { matched: false };
 
