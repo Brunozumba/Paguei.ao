@@ -1,32 +1,23 @@
 import { ensureNeonSchemaReady } from '../../src/server/db/autoMigrate.ts';
 import { isNeonConfigured } from '../../src/server/db/client.ts';
-import {
-  handlePaymentWebhook,
-  type RawWebhookRequest,
-  type RawWebhookResponse,
-} from '../_lib/webhookCore.ts';
+import { handleApiGradePaymentWebhook } from '../../src/server/services/apiGradePaymentWebhook.ts';
+import type { ApiRequest, ApiResponse } from '../_lib/paymentCore.ts';
 
-/**
- * Express / Node handler: GET / POST /api/payments/webhook (and /api/momenu/webhook)
- * Signed HMAC-SHA256 webhook receiver using raw request bytes.
- */
 export const config = {
-  api: {
-    bodyParser: false,
-  },
+  api: { bodyParser: false },
 };
 
-export default async function handler(req: RawWebhookRequest, res: RawWebhookResponse) {
+/** Legacy path retained for compatibility; it now accepts only normalized ApiGrade callbacks. */
+export default async function handler(req: ApiRequest & { rawBody?: Buffer }, res: ApiResponse) {
   if (process.env.NODE_ENV === 'production' && !isNeonConfigured()) {
     res.status(503).json({ received: false, error: 'DATABASE_NOT_CONFIGURED' });
     return;
   }
   try {
     await ensureNeonSchemaReady();
-  } catch (error) {
-    console.error('[PAGUEI] Neon indisponível antes do webhook', { errorName: error instanceof Error ? error.name : 'unknown' });
-    res.status(503).json({ received: false, error: 'DATABASE_NOT_READY' });
+  } catch {
+    res.status(503).json({ received: false, error: 'DATABASE_NOT_READY', retry: true });
     return;
   }
-  await handlePaymentWebhook(req, res, 'PAGUEI! Payment Webhook Receiver');
+  await handleApiGradePaymentWebhook(req, res);
 }
