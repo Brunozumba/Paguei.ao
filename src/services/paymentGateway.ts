@@ -194,7 +194,8 @@ async function createPagueiPayment(
   const idempotencyKey = req.idempotencyKey || (req.externalReference
     ? `paguei_${req.externalReference}`
     : generateIdempotencyKey(method));
-  const externalReference = req.externalReference || `PG-${Date.now()}-${Math.floor(1000 + Math.random() * 8999)}`;
+  const referenceSeed = idempotencyKey.replace(/[^A-Za-z0-9]/g, '').slice(-20).toUpperCase();
+  const externalReference = req.externalReference || `PG-${referenceSeed || 'CHECKOUT'}`;
   const splitCalc = computeSplitAmounts(
     req.amount,
     req.feePercent ?? 4,
