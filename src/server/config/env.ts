@@ -109,6 +109,11 @@ export function getEnvConfig() {
     iziPayClientSecret: (process.env.IZIPAY_CLIENT_SECRET || '').trim(),
     iziPayScope: (process.env.IZIPAY_SCOPE || 'izi-api').trim(),
     iziPayWebhookSecret: (process.env.IZIPAY_WEBHOOK_SECRET || process.env.PAYMENT_PROVIDER_WEBHOOK_SECRET || '').trim(),
+    iziPaySandboxBaseUrl: (process.env.IZIPAY_SANDBOX_BASE_URL || 'https://pay-sandbox.izipay.ao').trim().replace(/\\/+$/, ''),
+    iziPaySandboxClientId: (process.env.IZIPAY_SANDBOX_CLIENT_ID || '').trim(),
+    iziPaySandboxClientSecret: (process.env.IZIPAY_SANDBOX_CLIENT_SECRET || '').trim(),
+    iziPaySandboxScope: (process.env.IZIPAY_SANDBOX_SCOPE || 'izi-api').trim(),
+    iziPaySandboxWebhookSecret: (process.env.IZIPAY_SANDBOX_WEBHOOK_SECRET || '').trim(),
     resendApiKey: (process.env.RESEND_API_KEY || '').trim(),
     resendFromEmail: (
       process.env.RESEND_FROM_EMAIL || 'PAGUEI! <onboarding@resend.dev>'
