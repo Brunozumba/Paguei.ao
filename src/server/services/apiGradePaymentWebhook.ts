@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import type { ApiRequest, ApiResponse } from '../lib/http.ts';
+import type { ApiRequest, ApiResponse } from '../../../api/_lib/paymentCore.ts';
 import { getHeader } from '../lib/http.ts';
 import { checkDatabaseHealth } from '../db/client.ts';
 import {
