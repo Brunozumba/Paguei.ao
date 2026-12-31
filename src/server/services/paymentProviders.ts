@@ -475,6 +475,10 @@ export class AppyPayProviderAdapter implements PaymentProviderAdapter {
       method: 'GET', headers: tokenHeaders, signal: AbortSignal.timeout(this.config.paymentProviderTimeoutMs),
     });
     if (response.status === 404) return null;
+    if (response.status === 401 || response.status === 403) {
+      return { ok: false, providerCode: this.code, status: 'failed', splitConfirmedByProvider: false,
+        failureCode: 'PROVIDER_AUTH_REJECTED', failureMessage: 'O fornecedor recusou as credenciais durante a consulta prévia.' };
+    }
     if (!response.ok) {
       return { ok: false, providerCode: this.code, status: 'pending', splitConfirmedByProvider: false,
         failureCode: 'PROVIDER_RESULT_UNKNOWN', failureMessage: 'Não foi possível consultar uma cobrança anterior; não foi enviada uma nova cobrança.' };
