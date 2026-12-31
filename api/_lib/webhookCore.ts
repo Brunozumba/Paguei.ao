@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import {
   appendServerSystemLog,
   getWebhookSecret,
+  getWebhookSecretForProvider,
 } from './paymentCore.ts';
 import { getPgPool, isNeonConfigured } from '../../src/server/db/client.ts';
 import { getStorageMode } from '../../src/server/storage/store.ts';
@@ -189,8 +190,14 @@ export async function handlePaymentWebhook(
   }
 
   const config = getEnvConfig();
-  const providerCode = config.paymentProviderCode || 'custom_http';
-  const secret = getWebhookSecret();
+  const iziSignatureHeader = getHeader(req, 'x-izi-signature');
+  const genericSignatureHeader = getHeader(req, 'x-webhook-signature') || getHeader(req, 'x-paguei-signature');
+  const providerCode = iziSignatureHeader
+    ? 'izi_pay'
+    : genericSignatureHeader && config.paymentProviderCode === 'izi_pay' && config.paymentProviderFallbackCode === 'custom_http'
+      ? 'custom_http'
+      : config.paymentProviderCode || 'custom_http';
+  const secret = getWebhookSecretForProvider(providerCode);
   if (!secret) {
     res.status(503).json({
       received: false,
@@ -213,12 +220,8 @@ export async function handlePaymentWebhook(
   }
 
   const timestamp = getHeader(req, 'x-webhook-timestamp');
-  const iziSignature = getHeader(req, 'x-izi-signature');
-  const signature =
-    iziSignature ||
-    getHeader(req, 'x-webhook-signature') ||
-    getHeader(req, 'x-paguei-signature') ||
-    '';
+  const iziSignature = iziSignatureHeader;
+  const signature = genericSignatureHeader;
   const authenticated = providerCode === 'izi_pay'
     ? verifyIziPayWebhook(secret, rawBody, iziSignature)
     : verifySignedWebhook(secret, rawBody, timestamp, signature);
