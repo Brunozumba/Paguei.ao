@@ -21,6 +21,8 @@ export interface GatewayPaymentRequest {
   defaultIva?: number;
   environment?: 'test' | 'live';
   idempotencyKey?: string;
+  publicCheckoutToken?: string;
+  paymentLinkSlug?: string;
 }
 
 export interface GatewaySplitBreakdown {
@@ -245,7 +247,29 @@ async function createPagueiPayment(
   }
 
   try {
-    const response = await fetch('/api/v1/payments', {
+    const paymentMethodCode = method === 'mcx' ? 'mcx_express' : 'bank_reference';
+    const publicCheckout = Boolean(req.publicCheckoutToken);
+    const publicPaymentLink = !publicCheckout && Boolean(req.paymentLinkSlug);
+    const endpoint = publicCheckout
+      ? '/api/v1/public/payments'
+      : publicPaymentLink
+        ? `/api/v1/public/payment-links/${encodeURIComponent(req.paymentLinkSlug!)}/payments`
+        : '/api/v1/payments';
+    const paymentBody: Record<string, unknown> = {
+      amountAoa: splitCalc.chargedAmount,
+      methodCode: paymentMethodCode,
+      customerPhone: req.phoneNumber,
+      customerName: req.customerName || undefined,
+      reference: externalReference,
+    };
+    if (publicCheckout) paymentBody.checkoutToken = req.publicCheckoutToken;
+    if (!publicCheckout && !publicPaymentLink) {
+      Object.assign(paymentBody, {
+        environment: req.environment || 'live',
+        productName: req.productName || 'Pagamento PAGUEI!',
+      });
+    }
+    const response = await fetch(endpoint, {
       method: 'POST',
       credentials: 'same-origin',
       headers: {
@@ -253,15 +277,7 @@ async function createPagueiPayment(
         Accept: 'application/json',
         'Idempotency-Key': idempotencyKey,
       },
-      body: JSON.stringify({
-        amountAoa: splitCalc.chargedAmount,
-        methodCode: method === 'mcx' ? 'mcx_express' : 'bank_reference',
-        environment: req.environment || 'live',
-        productName: req.productName || 'Pagamento PAGUEI!',
-        customerPhone: req.phoneNumber,
-        customerName: req.customerName || undefined,
-        reference: externalReference,
-      }),
+      body: JSON.stringify(paymentBody),
     });
     const body = (await response.json().catch(() => ({}))) as {
       ok?: boolean;
