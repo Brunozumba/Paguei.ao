@@ -126,7 +126,7 @@ export function mapProviderPaymentStatus(
   if (['3', '4', '5', 'failed', 'cancelled', 'canceled', 'expired', 'declined', 'rejected'].includes(normalizedStatus)) {
     return { status: 'Falhado', event: eventType || 'payment.failed' };
   }
-  if (['1', 'paid', 'completed', 'succeeded', 'confirmed'].includes(normalizedStatus)) {
+  if (['1', '100', 'paid', 'completed', 'succeeded', 'confirmed'].includes(normalizedStatus)) {
     return { status: 'Liquidado', event: eventType || 'payment.confirmed' };
   }
   if (normalizedEvent.includes('paymentfailed') || normalizedEvent === 'payment.failed') return { status: 'Falhado', event: eventType };
@@ -261,10 +261,15 @@ export async function handlePaymentWebhook(
   const merchantTransactionId = String(custom.pagueiReference || payload.merchantTransactionId || rawReference).trim();
   const operationId = String(payload.operationId || payload.internalId || payload.paymentId || payload.id || '').trim();
   const transactionId = String(
-    payload.providerTransactionId || payload.providerId || payload.transactionId ||
-    payload.ekwanzaTransactionId || payload.id || payload.paymentId || operationId || '',
+    providerCode === 'appy_pay'
+      ? payload.merchantTransactionId || payload.id || operationId
+      : payload.providerTransactionId || payload.providerId || payload.transactionId ||
+        payload.ekwanzaTransactionId || payload.id || payload.paymentId || operationId || '',
   ).trim();
-  const operationStatus = String(payload.status || payload.operationStatus || '').trim();
+  const responseStatus = payload.responseStatus && typeof payload.responseStatus === 'object'
+    ? payload.responseStatus as Record<string, unknown>
+    : {};
+  const operationStatus = String(payload.operationStatus || responseStatus.code || responseStatus.status || payload.status || '').trim();
   const externalReference = String(custom.pagueiReference || payload.externalReference || rawReference || merchantTransactionId).trim();
   const suppliedWebhookId = getHeader(req, 'x-webhook-id') || String(payload.eventId || payload.notificationId || '');
   const webhookId = suppliedWebhookId || crypto.createHash('sha256')
