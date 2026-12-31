@@ -377,20 +377,29 @@ export interface PaymentStatusResponse {
 export async function checkPaymentStatus(
   transactionId?: string,
   reference?: string,
+  publicCheckoutToken?: string,
+  paymentLinkSlug?: string,
 ): Promise<PaymentStatusResponse> {
-  const path = reference
-    ? `/api/v1/payments/by-reference/${encodeURIComponent(reference)}`
-    : transactionId
-      ? `/api/v1/payments/${encodeURIComponent(transactionId)}`
-      : '';
+  const publicCheckout = Boolean(publicCheckoutToken || paymentLinkSlug);
+  const path = publicCheckout
+    ? '/api/v1/public/payments/status'
+    : reference
+      ? `/api/v1/payments/by-reference/${encodeURIComponent(reference)}`
+      : transactionId
+        ? `/api/v1/payments/${encodeURIComponent(transactionId)}`
+        : '';
   if (!path) {
     return { ok: false, status: 'open', settlementStatus: 'Pendente', message: 'Indique o identificador ou a referência do pagamento.' };
   }
   try {
     const response = await fetch(path, {
-      method: 'GET',
+      method: publicCheckout ? 'POST' : 'GET',
       credentials: 'same-origin',
-      headers: { Accept: 'application/json' },
+      headers: {
+        Accept: 'application/json',
+        ...(publicCheckout ? { 'Content-Type': 'application/json' } : {}),
+      },
+      ...(publicCheckout ? { body: JSON.stringify({ reference, checkoutToken: publicCheckoutToken, paymentLinkSlug }) } : {}),
     });
     const contentType = response.headers.get('content-type') || '';
     if (!contentType.includes('application/json')) {
