@@ -196,10 +196,17 @@ export async function handlePaymentMcx(req: ApiRequest, res: ApiResponse) {
   }
 
   const reqBody = req.body ?? {};
-  const rawMerchantId = sanitizeReference(
-    reqBody.merchantReferenceId ?? reqBody.merchantId ?? 'mrc_paguei_ao',
-    'mrc',
-  );
+  const merchantIdInput = reqBody.merchantReferenceId ?? reqBody.merchantId;
+  if (typeof merchantIdInput !== 'string' || !merchantIdInput.trim()) {
+    res.status(400).json({
+      success: false,
+      mode: 'production',
+      error: 'MERCHANT_ID_REQUIRED',
+      message: 'Identificador do comerciante em falta. A cobrança não foi enviada.',
+    });
+    return;
+  }
+  const rawMerchantId = sanitizeReference(merchantIdInput, 'mrc');
   const readiness = await validateLivePaymentMerchant(rawMerchantId);
   if (!readiness.ok) {
     res.status(readiness.status).json({
@@ -388,10 +395,17 @@ export async function handlePaymentReference(req: ApiRequest, res: ApiResponse) 
   }
 
   const reqBody = req.body ?? {};
-  const rawMerchantId = sanitizeReference(
-    reqBody.merchantReferenceId ?? reqBody.merchantId ?? 'mrc_paguei_ao',
-    'mrc',
-  );
+  const merchantIdInput = reqBody.merchantReferenceId ?? reqBody.merchantId;
+  if (typeof merchantIdInput !== 'string' || !merchantIdInput.trim()) {
+    res.status(400).json({
+      success: false,
+      mode: 'production',
+      error: 'MERCHANT_ID_REQUIRED',
+      message: 'Identificador do comerciante em falta. A cobrança não foi enviada.',
+    });
+    return;
+  }
+  const rawMerchantId = sanitizeReference(merchantIdInput, 'mrc');
   const readiness = await validateLivePaymentMerchant(rawMerchantId);
   if (!readiness.ok) {
     res.status(readiness.status).json({
