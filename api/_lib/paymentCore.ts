@@ -145,12 +145,20 @@ export function translateGatewayError(
   if (code.includes('WEBHOOK_REQUIRED')) {
     return 'A emissão de Referência Bancária requer o URL do Webhook registado na conta de pagamentos (/api/payments/webhook ou /api/momenu/webhook).';
   }
-  if (
-    code.includes('INVALID_API_KEY') ||
-    code.includes('API KEY') ||
-    code.includes('UNAUTHORIZED')
-  ) {
-    return 'A chave de pagamentos configurada no servidor foi recusada (API Key inválida). Atualize a chave de produção nas variáveis de ambiente.';
+  if (code.includes('INVALID_API_KEY') || code.includes('API KEY')) {
+    return 'A MoMenu devolveu INVALID_API_KEY (HTTP 401). A MOMENU_API_KEY configurada no servidor é desconhecida, foi revogada ou está desactivada. Confirme a chave de produção no painel da MoMenu e actualize a Secret do servidor.';
+  }
+  if (code.includes('DOMAIN_NOT_ALLOWED') || code.includes('ORIGIN_NOT_ALLOWED') || code.includes('IP_NOT_ALLOWED')) {
+    return 'A MoMenu reconheceu a chave, mas recusou a origem do pedido. Autorize o domínio de produção do Paguei no painel da MoMenu e confirme a lista de domínios autorizados no Paguei.';
+  }
+  if (code.includes('ACCESS_DENIED') || code.includes('FORBIDDEN') || code.includes('PERMISSION')) {
+    return 'A MoMenu recusou a operação (acesso não autorizado). Verifique se a conta está activa, se a API key tem permissões para MCX/Referência e se o domínio de origem está autorizado.';
+  }
+  if (code.includes('ACCOUNT_DISABLED') || code.includes('ACCOUNT_INACTIVE') || code.includes('MERCHANT_DISABLED')) {
+    return 'A conta de pagamentos MoMenu está desactivada ou ainda não foi activada. A validação tem de ser concluída no portal MoMenu.';
+  }
+  if (code.includes('UNAUTHORIZED')) {
+    return 'A MoMenu recusou a autenticação. Verifique a API key e a autorização da conta no portal MoMenu.';
   }
   if (code.includes('EMAIL_VERIFICATION_REQUIRED')) {
     return 'O e-mail da conta de pagamentos precisa de ser confirmado antes de processar cobranças reais.';
