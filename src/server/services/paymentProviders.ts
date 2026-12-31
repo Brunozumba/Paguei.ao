@@ -741,7 +741,7 @@ function isProviderConfigured(code: string, config = getEnvConfig()): boolean {
   if (code === 'izi_pay') {
     try {
       return Boolean(
-        config.iziPayClientId && config.iziPayClientSecret && config.iziPayWebhookSecret &&
+        config.iziPayClientId && config.iziPayClientSecret && (config.iziPayWebhookSecret || config.iziPayWebhookAccessKey) &&
         new URL(config.iziPayBaseUrl).protocol === 'https:',
       );
     } catch { return false; }
