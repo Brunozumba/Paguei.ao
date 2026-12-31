@@ -19,7 +19,7 @@ import {
   handlePaymentReference as referencePaymentHandler,
   handlePaymentStatus as paymentStatusHandler,
 } from './api/_lib/paymentHandlers.ts';
-import paymentWebhookHandler from './api/payments/webhook.ts';
+import { handleApiGradePaymentWebhook } from './src/server/services/apiGradePaymentWebhook.ts';
 import adminStressTestHandler from './api/admin/stress-test.ts';
 import mcpHandler from './api/mcp.ts';
 import {
@@ -96,26 +96,23 @@ async function startServer() {
   // ---------------------------------------------------------------------------
   const rawWebhookMiddleware = express.raw({ type: '*/*', limit: '1mb' });
 
-  app.get('/api/payments/webhook', (req, res) => {
-    void paymentWebhookHandler(req, res);
-  });
-  app.post('/api/payments/webhook', rawWebhookMiddleware, (req, res) => {
+  // Normalized payment callbacks arrive only from ApiGrade after it has
+  // authenticated the actual processor webhook and reconciled provider state.
+  app.post('/api/payments/apigrade-webhook', rawWebhookMiddleware, (req, res) => {
     const rawBody = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
-    void paymentWebhookHandler(
+    void handleApiGradePaymentWebhook(
       { method: req.method, headers: req.headers, rawBody },
       res,
     );
   });
 
-  app.get('/api/momenu/webhook', (req, res) => {
-    void paymentWebhookHandler(req, res);
-  });
-  app.post('/api/momenu/webhook', rawWebhookMiddleware, (req, res) => {
-    const rawBody = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
-    void paymentWebhookHandler(
-      { method: req.method, headers: req.headers, rawBody },
-      res,
-    );
+  // Legacy direct processor callbacks are intentionally disabled.
+  app.all(['/api/payments/webhook', '/api/momenu/webhook'], (_req, res) => {
+    res.status(410).json({
+      received: false,
+      error: 'PROVIDER_WEBHOOK_MOVED_TO_APIGRADE',
+      message: 'Os webhooks dos fornecedores devem ser configurados no APIGrade. O Paguei só recebe callbacks normalizados em /api/payments/apigrade-webhook.',
+    });
   });
 
   // Raw-body HMAC-verified inbound receiver for PAGUEI! Connect (ApiGrade)
