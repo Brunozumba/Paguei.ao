@@ -128,6 +128,8 @@ export class MoMenuProviderAdapter implements PaymentProviderAdapter {
   readonly supportsSplit = true;
   readonly supportsRefunds = false;
 
+  constructor(private readonly fetcher: typeof fetch = fetch) {}
+
   async createPayment(input: ProviderCreatePaymentInput): Promise<ProviderCreatePaymentResult> {
     const env = getEnvConfig();
     if (!env.momenuApiKey) {
@@ -189,7 +191,7 @@ export class MoMenuProviderAdapter implements PaymentProviderAdapter {
     }
 
     try {
-      const upstream = await fetch(endpoint, {
+      const upstream = await this.fetcher(endpoint, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -210,26 +212,40 @@ export class MoMenuProviderAdapter implements PaymentProviderAdapter {
       }
       const nested = (parsed.data as Record<string, unknown> | undefined) ?? {};
 
+      const upstreamErrorCode = String(
+        parsed.code || parsed.errorCode || nested.code || nested.errorCode ||
+        (upstream.status === 401 ? 'INVALID_API_KEY' : upstream.status === 403 ? 'ACCESS_DENIED' : `HTTP_${upstream.status}`),
+      );
       if (!upstream.ok || parsed.success === false) {
+        const unknownOutcome = upstream.status >= 500 || upstream.status === 408 || upstream.status === 429;
         return {
           ok: false,
           providerCode: this.code,
-          status: 'failed',
+          status: unknownOutcome ? 'pending' : 'failed',
           splitConfirmedByProvider: false,
-          failureCode: String(parsed.error || nested.error || `HTTP_${upstream.status}`),
+          failureCode: unknownOutcome ? 'PROVIDER_RESULT_UNKNOWN' : upstreamErrorCode,
           failureMessage:
-            String(parsed.message || nested.message || '').trim() ||
-            'O fornecedor recusou o pagamento. Verifique os dados e tente novamente.',
+            upstream.status === 401 || upstreamErrorCode === 'INVALID_API_KEY'
+              ? 'A MoMenu rejeitou a MOMENU_API_KEY (401 INVALID_API_KEY). A chave pode estar incorrecta, revogada ou desactivada.'
+              : upstream.status === 403
+                ? 'A MoMenu recusou a operação (403). Verifique o estado da conta, o domínio autorizado e as permissões da API key.'
+                : unknownOutcome
+                  ? 'A MoMenu não confirmou o resultado. Não repita a cobrança; consulte o mesmo pagamento pela mesma Idempotency-Key.'
+                  : String(parsed.error || parsed.message || nested.error || nested.message || '').trim() ||
+                    'A MoMenu recusou o pedido de pagamento. Verifique os dados e as permissões da conta.',
         };
       }
 
       const providerTxId = String(
         parsed.transactionId || parsed.id || nested.transactionId || nested.id || input.reference,
       );
-      const rawStatus = String(parsed.status || nested.status || 'pending').toLowerCase();
-      // Never assume confirmed unless provider explicitly confirms via paid/confirmed status
+      const rawStatus = String(parsed.status || nested.status || '').toLowerCase();
+      // MCX: a successful synchronous response without an explicit pending state is paid.
+      // Reference: it always remains pending until the signed payment.confirmed webhook arrives.
       const status: 'pending' | 'succeeded' =
-        rawStatus === 'paid' || rawStatus === 'confirmed' ? 'succeeded' : 'pending';
+        rawStatus === 'paid' || rawStatus === 'confirmed' || (!isRef && !rawStatus && parsed.success === true)
+          ? 'succeeded'
+          : 'pending';
 
       const splitPayload = (parsed.split || nested.split) as Record<string, unknown> | undefined;
       const rawSplitStatus = String(splitPayload?.status || '').toLowerCase();
@@ -242,7 +258,7 @@ export class MoMenuProviderAdapter implements PaymentProviderAdapter {
         providerCode: this.code,
         providerTransactionId: providerTxId,
         status,
-        entityCode: parsed.entity ? String(parsed.entity) : nested.entity ? String(nested.entity) : isRef ? '10142' : undefined,
+        entityCode: parsed.entity ? String(parsed.entity) : nested.entity ? String(nested.entity) : undefined,
         atmReferenceNumber: parsed.referenceNumber
           ? String(parsed.referenceNumber)
           : nested.referenceNumber
@@ -259,13 +275,15 @@ export class MoMenuProviderAdapter implements PaymentProviderAdapter {
         splitStatus: splitRequested ? splitStatus : undefined,
       };
     } catch {
+      // A network timeout after POST is ambiguous: the provider may have created the order.
+      // Keep it pending; never tell the client to create a new transaction.
       return {
         ok: false,
         providerCode: this.code,
-        status: 'failed',
+        status: 'pending',
         splitConfirmedByProvider: false,
-        failureCode: 'PROVIDER_UNREACHABLE',
-        failureMessage: 'Não foi possível comunicar com o fornecedor de pagamentos neste momento.',
+        failureCode: 'PROVIDER_RESULT_UNKNOWN',
+        failureMessage: 'A ligação à MoMenu terminou sem confirmação. Não repita a cobrança; consulte o mesmo identificador e reutilize a mesma Idempotency-Key.',
       };
     }
   }
@@ -276,7 +294,7 @@ export class MoMenuProviderAdapter implements PaymentProviderAdapter {
       return { ok: false, status: 'pending', failureReason: 'PROVIDER_CREDENTIALS_MISSING' };
     }
     try {
-      const resp = await fetch(
+      const resp = await this.fetcher(
         `${env.momenuApiBaseUrl}/api/payment/status/${encodeURIComponent(providerTransactionId)}`,
         {
           method: 'GET',
@@ -284,7 +302,7 @@ export class MoMenuProviderAdapter implements PaymentProviderAdapter {
           signal: AbortSignal.timeout(10_000),
         },
       );
-      if (!resp.ok) return { ok: false, status: 'pending' };
+      if (!resp.ok) return { ok: false, status: 'pending', failureReason: resp.status === 401 ? 'INVALID_API_KEY' : resp.status === 403 ? 'ACCESS_DENIED' : `HTTP_${resp.status}` };
       const data = (await resp.json()) as { status?: string; invoiceUrl?: string; failureReason?: string };
       const st = String(data.status || 'open').toLowerCase();
       const status =
