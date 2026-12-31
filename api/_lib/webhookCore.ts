@@ -163,6 +163,13 @@ export function verifyIziPayWebhook(secret: string, rawBody: Buffer, signatureBa
   return received.length === expected.length && crypto.timingSafeEqual(expected, received);
 }
 
+export function verifyIziPayAccessKey(expectedAccessKey: string, receivedAccessKey: string): boolean {
+  if (!expectedAccessKey || !receivedAccessKey || receivedAccessKey.length > 512) return false;
+  const expected = Buffer.from(expectedAccessKey, 'utf8');
+  const received = Buffer.from(receivedAccessKey, 'utf8');
+  return expected.length === received.length && crypto.timingSafeEqual(expected, received);
+}
+
 export function verifyAppyPayWebhook(username: string, password: string, authorization: string): boolean {
   if (!username || !password || !authorization.startsWith('Basic ') || authorization.length > 2048) return false;
   const expected = Buffer.from(`${username}:${password}`, 'utf8');
@@ -207,10 +214,12 @@ export async function handlePaymentWebhook(
 
   const config = getEnvConfig();
   const iziSignatureHeader = getHeader(req, 'x-izi-signature');
+  const iziAccessKeyHeader = getHeader(req, 'access-key');
   const genericSignatureHeader = getHeader(req, 'x-webhook-signature') || getHeader(req, 'x-paguei-signature');
   const authorizationHeader = getHeader(req, 'authorization');
+  const iziPayEnabled = config.paymentProviderCode === 'izi_pay' || config.paymentProviderFallbackCode === 'izi_pay';
   const appyPayEnabled = config.paymentProviderCode === 'appy_pay' || config.paymentProviderFallbackCode === 'appy_pay';
-  const providerCode = iziSignatureHeader
+  const providerCode = iziSignatureHeader || (iziAccessKeyHeader && iziPayEnabled)
     ? 'izi_pay'
     : authorizationHeader.startsWith('Basic ') && appyPayEnabled
       ? 'appy_pay'
@@ -219,7 +228,8 @@ export async function handlePaymentWebhook(
         : config.paymentProviderCode || 'custom_http';
   const secret = getWebhookSecretForProvider(providerCode);
   const appyPayCredentialsConfigured = Boolean(config.appyPayWebhookUsername && config.appyPayWebhookPassword);
-  if (providerCode === 'appy_pay' ? !appyPayCredentialsConfigured : !secret) {
+  const iziPayAuthConfigured = Boolean(secret || config.iziPayWebhookAccessKey);
+  if (providerCode === 'appy_pay' ? !appyPayCredentialsConfigured : providerCode === 'izi_pay' ? !iziPayAuthConfigured : !secret) {
     res.status(503).json({
       received: false,
       error: 'WEBHOOK_AUTH_NOT_CONFIGURED',
@@ -246,7 +256,9 @@ export async function handlePaymentWebhook(
   const authenticated = providerCode === 'appy_pay'
     ? verifyAppyPayWebhook(config.appyPayWebhookUsername, config.appyPayWebhookPassword, authorizationHeader)
     : providerCode === 'izi_pay'
-      ? verifyIziPayWebhook(secret, rawBody, iziSignature)
+      ? iziSignature
+        ? verifyIziPayWebhook(secret, rawBody, iziSignature)
+        : verifyIziPayAccessKey(config.iziPayWebhookAccessKey, iziAccessKeyHeader)
       : verifySignedWebhook(secret, rawBody, timestamp, signature);
 
   if (!authenticated) {
