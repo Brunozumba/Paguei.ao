@@ -1686,16 +1686,32 @@ test('MoMenu payment creation status mapping never treats failed responses as co
   assert.equal(mapMoMenuCreatePaymentStatus(undefined, false), 'failed');
 });
 
-test('MCX checkout does not report HTTP-200 provider failures as confirmed', async () => {
+test('MCX checkout uses the authenticated core API and preserves provider failure status', async () => {
   const originalFetch = globalThis.fetch;
-  globalThis.fetch = async () => new Response(
-    JSON.stringify({ success: true, status: 'failed', message: 'Pagamento recusado pelo fornecedor.' }),
-    { status: 200, headers: { 'content-type': 'application/json' } },
-  );
+  let requestUrl = '';
+  globalThis.fetch = async (url) => {
+    requestUrl = String(url);
+    return new Response(JSON.stringify({
+      ok: true,
+      data: { payment: {
+        id: 'pay_test_1',
+        providerTransactionId: 'provider_tx_1',
+        reference: 'PG-TEST-1',
+        amountAoa: 2500,
+        feeAoa: 100,
+        netAoa: 2400,
+        environment: 'test',
+        status: 'failed',
+        failureReason: 'Pagamento recusado pelo fornecedor.',
+      } },
+    }), { status: 201, headers: { 'content-type': 'application/json' } });
+  };
   try {
     const result = await initiateExpressPayment({ amount: 2500, phoneNumber: '923456789', productName: 'Teste de regressão' });
+    assert.equal(requestUrl, '/api/v1/payments');
     assert.equal(result.success, false);
     assert.equal(result.status, 'failed');
+    assert.equal(result.transactionId, 'pay_test_1');
     assert.equal(result.rawMessage, 'Pagamento recusado pelo fornecedor.');
   } finally {
     globalThis.fetch = originalFetch;
