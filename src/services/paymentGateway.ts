@@ -372,11 +372,13 @@ export interface PaymentSystemHealth {
   ok: boolean;
   ready: boolean;
   mode: 'production';
-  apiKeyConfigured: boolean;
+  providerCode: string;
+  providerConfigured: boolean;
   webhookSecretConfigured: boolean;
   databaseConfigured: boolean;
+  databaseConnected: boolean;
+  databaseLatencyMs?: number;
   storageMode?: 'neon-postgres' | 'memory-dev';
-  authorizedDomainsConfigured: boolean;
   webhooks: {
     primary: string;
     alternate: string;
