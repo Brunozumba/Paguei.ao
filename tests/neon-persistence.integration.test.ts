@@ -126,7 +126,7 @@ test('registo real, provisionamento, sessões, comércio, pagamentos e retençã
     environment: 'test',
     actorUserId: userId,
     productName: 'Checkout de integração',
-    amountAoa: 1500,
+    amountAoa: 2500,
   });
   assert.equal((await getCheckoutById(merchantId, checkout.id)).id, checkout.id);
 
