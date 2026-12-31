@@ -18,7 +18,7 @@ import {
 } from '../storage/store.ts';
 import { recordAuditLog } from './auditService.ts';
 import { sendPaymentConfirmedEmail } from './emailService.ts';
-import { getPaymentAdapterForEnvironment, isLivePaymentProviderConfigured } from './paymentProviders.ts';
+import { createPaymentWithProviderFallback, getPaymentAdapterForEnvironment, getPaymentAdapterByCode, isLivePaymentProviderConfigured } from './paymentProviders.ts';
 import { emitMerchantWebhookEvent } from './webhookEngine.ts';
 import { queueApiGradeEvent } from './apiGradeConnectService.ts';
 
@@ -174,8 +174,7 @@ export async function createPayment(params: {
     updatedAt: now,
   };
 
-  const adapter = getPaymentAdapterForEnvironment(params.environment);
-  const providerRes = await adapter.createPayment({
+  const providerInput = {
     reference,
     merchantId: params.merchant.id,
     amountAoa: normalizedAmount,
@@ -191,7 +190,10 @@ export async function createPayment(params: {
       merchantDirectAmountAoa: netAoa,
       platformFeeAmountAoa: platformFeeAoa,
     },
-  });
+  };
+  const providerRes = params.environment === 'live'
+    ? await createPaymentWithProviderFallback(providerInput)
+    : await getPaymentAdapterForEnvironment('test').createPayment(providerInput);
 
   const payment: PaymentRecord = {
     id: generateId('pay'),
@@ -477,7 +479,7 @@ export async function cancelPayment(params: {
     );
   }
 
-  const adapter = getPaymentAdapterForEnvironment(payment.environment === 'live' ? 'live' : 'test');
+  const adapter = getPaymentAdapterByCode(payment.providerCode, payment.environment === 'live' ? 'live' : 'test');
   if (payment.providerTransactionId) {
     await adapter.cancelPayment(payment.providerTransactionId);
   }
