@@ -444,10 +444,6 @@ export class IziPayProviderAdapter implements PaymentProviderAdapter {
     }
   }
 
-  async cancelPayment(): Promise<{ ok: boolean; message: string }> {
-    return { ok: false, message: 'O cancelamento deste tipo de pagamento não está disponível neste adaptador.' };
-  }
-
   async refundPayment(): Promise<ProviderRefundResult> {
     return { ok: false, supported: false, status: 'failed', message: 'Os reembolsos devem ser reconciliados e tratados pelo canal acordado com o fornecedor.' };
   }
