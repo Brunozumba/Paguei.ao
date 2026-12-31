@@ -10,8 +10,7 @@ import { getEnvConfig } from '../../src/server/config/env.ts';
 
 /**
  * Shared production payment webhook receiver core.
- * Used by BOTH `/api/payments/webhook` and `/api/momenu/webhook`
- * across Vercel Serverless Functions and local/preview Express server.
+ * Shared webhook receiver for the active payment provider.
  *
  * Signature format:
  *   HMAC-SHA256(secret, x-webhook-timestamp + "." + rawBody)
