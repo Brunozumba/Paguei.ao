@@ -56,8 +56,8 @@ export interface PaymentProviderAdapter {
   readonly supportsSplit: boolean;
   readonly supportsRefunds: boolean;
   createPayment(input: ProviderCreatePaymentInput): Promise<ProviderCreatePaymentResult>;
-  getPayment(providerTransactionId: string): Promise<ProviderStatusResult>;
-  cancelPayment(providerTransactionId: string): Promise<{ ok: boolean; message: string }>;
+  getPayment(providerTransactionId: string, methodCode?: 'mcx_express' | 'bank_reference'): Promise<ProviderStatusResult>;
+  cancelPayment(providerTransactionId: string, methodCode?: 'mcx_express' | 'bank_reference'): Promise<{ ok: boolean; message: string }>;
   refundPayment(providerTransactionId: string, amountAoa: number, reason?: string): Promise<ProviderRefundResult>;
 }
 
@@ -284,6 +284,11 @@ export class IziPayProviderAdapter implements PaymentProviderAdapter {
     return body.access_token;
   }
 
+  private pprReference(input: ProviderCreatePaymentInput): string {
+    const digest = crypto.createHash('sha256').update(`ppr:${input.merchantId}:${input.reference}`).digest('hex');
+    return digest.slice(0, 15).split('').map((char) => String(parseInt(char, 16) % 10)).join('');
+  }
+
   async createPayment(input: ProviderCreatePaymentInput): Promise<ProviderCreatePaymentResult> {
     if (!this.config.iziPayClientId || !this.config.iziPayClientSecret) {
       return { ok: false, providerCode: this.code, status: 'failed', splitConfirmedByProvider: false,
@@ -293,22 +298,34 @@ export class IziPayProviderAdapter implements PaymentProviderAdapter {
       const token = await this.accessToken();
       const isReference = input.methodCode === 'bank_reference';
       const phone = input.customerPhone.replace(/\D/g, '').replace(/^244/, '').slice(-9);
-      const metadata: Record<string, unknown> = {
-        description: input.productName,
-        idempotencyKey: input.idempotencyKey,
-        custom: { pagueiReference: input.reference, merchantId: input.merchantId },
-      };
-      const payload: Record<string, unknown> = {
-        paymentType: isReference ? 'PPR' : 'GPO',
-        amount: input.amountAoa,
-        currency: 'AOA',
-        metadata: isReference
-          ? { ...metadata, referenceType: 'Dynamic', customerName: input.customerName, customerTelephone: phone, documentNumber: input.customerNif }
-          : { ...metadata, paymentMethod: 'onetimepurchase', phoneNumber: phone },
-      };
-      if (!isReference) payload.reference = input.reference;
+      const custom = { pagueiReference: input.reference, merchantId: input.merchantId, idempotencyKey: input.idempotencyKey };
+      const endpoint = isReference ? '/api/references/ppr' : '/api/payments';
+      const payload: Record<string, unknown> = isReference
+        ? {
+            reference: this.pprReference(input),
+            referenceType: 'Dynamic',
+            amount: input.amountAoa,
+            expiryDate: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString(),
+            description: input.productName,
+            customerName: input.customerName,
+            customerTelephone: phone,
+            documentNumber: input.customerNif,
+            customMetadata: custom,
+          }
+        : {
+            paymentType: 'GPO',
+            reference: input.reference,
+            amount: input.amountAoa,
+            currency: 'AOA',
+            metadata: {
+              paymentMethod: 'onetimepurchase',
+              phoneNumber: phone,
+              description: input.productName,
+              custom,
+            },
+          };
 
-      const response = await this.fetcher(`${this.baseUrl}/api/payments`, {
+      const response = await this.fetcher(`${this.baseUrl}${endpoint}`, {
         method: 'POST',
         headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', Accept: 'application/json' },
         body: JSON.stringify(payload),
@@ -325,27 +342,47 @@ export class IziPayProviderAdapter implements PaymentProviderAdapter {
           failureCode: 'PROVIDER_RESULT_UNKNOWN', failureMessage: 'O resultado não foi confirmado pelo fornecedor. Consulte o estado antes de tentar novamente.' };
       }
       if (!response.ok || body.errorCode || body.status === 'Failed') {
-        return { ok: false, providerCode: this.code, providerTransactionId: String(body.internalId || body.id || ''),
-          status: 'failed', splitConfirmedByProvider: false,
+        return { ok: false, providerCode: this.code, status: 'failed', splitConfirmedByProvider: false,
           failureCode: String(body.errorCode || `HTTP_${response.status}`),
           failureMessage: String(body.errorMessage || 'O fornecedor recusou o pagamento.') };
       }
-      const rawStatus = String(body.status || 'Pending');
-      const normalized = normalizeStatus(rawStatus);
+
+      if (isReference) {
+        const reference = String(body.reference || '');
+        if (!/^\d{9,15}$/.test(reference)) {
+          return { ok: false, providerCode: this.code, status: 'pending', splitConfirmedByProvider: false,
+            failureCode: 'PROVIDER_RESPONSE_UNRECOGNIZED', failureMessage: 'A resposta não incluiu uma referência válida; é necessária reconciliação.' };
+        }
+        const normalized = normalizeStatus(body.status);
+        return {
+          ok: normalized !== 'failed' && normalized !== 'cancelled',
+          providerCode: this.code,
+          providerTransactionId: reference,
+          status: normalized === 'succeeded' ? 'succeeded' : normalized === 'failed' || normalized === 'cancelled' ? 'failed' : 'pending',
+          entityCode: typeof body.entity === 'string' ? body.entity : undefined,
+          atmReferenceNumber: reference,
+          splitConfirmedByProvider: false,
+          providerMetadata: {
+            pprReference: reference,
+            pprPaymentId: typeof body.paymentId === 'string' ? body.paymentId : undefined,
+          },
+          failureCode: normalized === 'failed' ? 'IZIPAY_REFERENCE_FAILED' : undefined,
+          failureMessage: normalized === 'failed' ? 'A referência foi recusada pelo fornecedor.' : undefined,
+        };
+      }
+
+      const normalized = normalizeStatus(body.status);
       const id = body.internalId || body.id || body.providerId;
       if (!id) {
         return { ok: false, providerCode: this.code, status: 'pending', splitConfirmedByProvider: false,
           failureCode: 'PROVIDER_RESPONSE_UNRECOGNIZED', failureMessage: 'A resposta não incluiu um identificador de pagamento; é necessária reconciliação.' };
       }
-      const additional = safeObject(body.additionalData);
       return {
-        ok: normalized !== 'failed',
+        ok: normalized !== 'failed' && normalized !== 'cancelled',
         providerCode: this.code,
         providerTransactionId: String(id),
         status: normalized === 'succeeded' ? 'succeeded' : normalized === 'failed' || normalized === 'cancelled' ? 'failed' : 'pending',
-        entityCode: typeof body.entity === 'string' ? body.entity : undefined,
-        atmReferenceNumber: typeof body.reference === 'string' ? body.reference : undefined,
-        invoiceUrl: typeof (body.paymentUrl || body.deepLink) === 'string' ? String(body.paymentUrl || body.deepLink) : undefined,
+        invoiceUrl: typeof body.paymentUrl === 'string' ? body.paymentUrl : undefined,
         splitConfirmedByProvider: false,
         providerMetadata: {
           internalId: typeof body.internalId === 'string' ? body.internalId : undefined,
@@ -364,20 +401,46 @@ export class IziPayProviderAdapter implements PaymentProviderAdapter {
     }
   }
 
-  async getPayment(providerTransactionId: string): Promise<ProviderStatusResult> {
+  async getPayment(providerTransactionId: string, methodCode?: 'mcx_express' | 'bank_reference'): Promise<ProviderStatusResult> {
     try {
       const token = await this.accessToken();
-      const response = await this.fetcher(`${this.baseUrl}/api/payments/${encodeURIComponent(providerTransactionId)}`, {
+      const isReference = methodCode === 'bank_reference';
+      const endpoint = isReference
+        ? `/api/references/ppr/${encodeURIComponent(providerTransactionId)}`
+        : `/api/payments/${encodeURIComponent(providerTransactionId)}`;
+      const response = await this.fetcher(`${this.baseUrl}${endpoint}`, {
         method: 'GET',
         headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' },
         signal: AbortSignal.timeout(this.config.paymentProviderTimeoutMs),
       });
       if (!response.ok) return { ok: false, status: 'pending', failureReason: `HTTP_${response.status}` };
       const body = safeObject(await response.json());
-      const status = normalizeStatus(body.status);
+      let status = normalizeStatus(body.status);
+      if (isReference && status === 'pending' && ['expired', 'cancelled', 'canceled'].includes(String(body.referenceStatus || '').toLowerCase())) {
+        status = 'cancelled';
+      }
       return { ok: true, status, invoiceUrl: typeof body.paymentUrl === 'string' ? body.paymentUrl : undefined };
     } catch {
       return { ok: false, status: 'pending', failureReason: 'PROVIDER_STATUS_UNAVAILABLE' };
+    }
+  }
+
+  async cancelPayment(providerTransactionId: string, methodCode?: 'mcx_express' | 'bank_reference'): Promise<{ ok: boolean; message: string }> {
+    if (methodCode !== 'bank_reference') {
+      return { ok: false, message: 'O cancelamento de pagamentos GPO não está disponível para este fluxo.' };
+    }
+    try {
+      const token = await this.accessToken();
+      const response = await this.fetcher(`${this.baseUrl}/api/references/ppr/${encodeURIComponent(providerTransactionId)}`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' },
+        signal: AbortSignal.timeout(this.config.paymentProviderTimeoutMs),
+      });
+      return response.ok
+        ? { ok: true, message: 'Referência cancelada no fornecedor.' }
+        : { ok: false, message: `O fornecedor não confirmou o cancelamento (HTTP ${response.status}).` };
+    } catch {
+      return { ok: false, message: 'Não foi possível confirmar o cancelamento da referência.' };
     }
   }
 
