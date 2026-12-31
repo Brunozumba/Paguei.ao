@@ -104,7 +104,7 @@ export function getEnvConfig() {
     paymentProviderAuthScheme: (process.env.PAYMENT_PROVIDER_AUTH_SCHEME || 'Bearer').trim(),
     paymentProviderWebhookSecret: (process.env.PAYMENT_PROVIDER_WEBHOOK_SECRET || process.env.PAGUEI_WEBHOOK_SECRET || '').trim(),
     paymentProviderTimeoutMs: Math.min(60000, Math.max(3000, Number(process.env.PAYMENT_PROVIDER_TIMEOUT_MS || 20000) || 20000)),
-    iziPayBaseUrl: (process.env.IZIPAY_BASE_URL || 'https://pay.izipay.ao').trim().replace(/\\/+$/, ''),
+    iziPayBaseUrl: (process.env.IZIPAY_BASE_URL || 'https://pay.izipay.ao').trim().replace(/\/+$/, ''),
     iziPayClientId: (process.env.IZIPAY_CLIENT_ID || '').trim(),
     iziPayClientSecret: (process.env.IZIPAY_CLIENT_SECRET || '').trim(),
     iziPayScope: (process.env.IZIPAY_SCOPE || 'izi-api').trim(),
