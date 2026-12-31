@@ -45,6 +45,46 @@ A integração valida `X-IZI-Signature` como HMAC-SHA256 em Base64 sobre os byte
 
 A configuração de callbacks que usa apenas `Access-Key` (em vez de assinatura HMAC) não é aceite por este adaptador. Peça à IZI Pay a modalidade de webhook assinada para todos os canais.
 
+## AppyPay — adaptador integrado
+
+O adaptador AppyPay utiliza a API v2.0 para Multicaixa Express (GPO) e Referência (REF). O fluxo implementado:
+
+1. Obtém um token OAuth 2.0 Client Credentials com `client_id`, `client_secret` e `resource`.
+2. Consulta primeiro `GET /v2.0/charges/{merchantTransactionId}` para evitar repetir uma cobrança já criada.
+3. Cria a cobrança em `POST /v2.0/charges`, com `GPO_{API_KEY}` ou `REF_{API_KEY}`.
+4. Consulta o estado através do mesmo `merchantTransactionId`.
+5. Recebe webhooks protegidos por HTTP Basic Authentication e reconcilia o evento na Neon.
+
+A AppyPay exige `merchantTransactionId` alfanumérico e com até 15 caracteres. O adaptador gera um identificador determinístico a partir da referência Paguei para manter a mesma operação em tentativas repetidas.
+
+### Configuração AppyPay
+
+Activar com `PAYMENT_PROVIDER_CODE=appy_pay`. Para Produção:
+
+- `APPYPAY_BASE_URL=https://gwy-api.appypay.co.ao`
+- `APPYPAY_TOKEN_URL` — confirmar o endpoint OAuth de Produção com a AppyPay. A documentação pública apresenta dois endereços diferentes nos exemplos; não foi assumido um deles.
+- `APPYPAY_RESOURCE_ID`
+- `APPYPAY_CLIENT_ID`
+- `APPYPAY_CLIENT_SECRET`
+- `APPYPAY_GPO_API_KEY`
+- `APPYPAY_REF_API_KEY`
+- `APPYPAY_WEBHOOK_USERNAME`
+- `APPYPAY_WEBHOOK_PASSWORD`
+
+Para Sandbox real, configure as variáveis `APPYPAY_SANDBOX_*` correspondentes. O endpoint de cobranças de Sandbox é `https://gwy-api-tst.appypay.co.ao`; o endpoint OAuth de Sandbox e o Resource ID estão pré-preenchidos em `.env.example`, mas continuam a exigir Client ID, Client Secret e API Keys da sua conta Sandbox.
+
+### Webhook AppyPay
+
+Configure no Portal AppyPay o endereço HTTPS público:
+
+`https://SEU-DOMINIO/api/payments/webhook`
+
+Defina o mesmo utilizador e palavra-passe Basic Authentication no portal e nas variáveis `APPYPAY_WEBHOOK_USERNAME` e `APPYPAY_WEBHOOK_PASSWORD`. O Paguei valida o cabeçalho `Authorization: Basic ...`, deduplica notificações e consulta o estado final antes de actualizar o pagamento.
+
+No Sandbox, a documentação AppyPay indica os números de teste GPO `900000000` (sucesso), `900000001` (saldo insuficiente), `900000002` (timeout) e `900000003` (rejeição). Para Referência, a simulação é feita pelo endpoint `/v2.0/mocks/referenceProcessing`. Estes testes devem ser executados apenas no Sandbox.
+
+A AppyPay documenta códigos distintos para pedido aceite e pagamento concluído. O Paguei não considera um pedido aceite como dinheiro recebido; só reconcilia estados finais confirmados.
+
 ## Fornecedor HTTP JSON personalizado
 
 O adaptador `custom_http` serve para fornecedores que aceitem o contrato JSON do Paguei. Não transforma automaticamente qualquer API num fornecedor compatível: APIs com autenticação, payloads, estados ou webhooks próprios precisam de um adaptador específico e de testes Sandbox.
@@ -67,7 +107,7 @@ O webhook personalizado usa HMAC-SHA256 com timestamp, no formato `HMAC(secret, 
 
 ## Fornecedor alternativo e prevenção de cobranças duplicadas
 
-Pode definir `PAYMENT_PROVIDER_FALLBACK_CODE` com o código do segundo adaptador disponível (`izi_pay` ou `custom_http`).
+Pode definir `PAYMENT_PROVIDER_FALLBACK_CODE` com o código do segundo adaptador disponível (`izi_pay`, `appy_pay` ou `custom_http`).
 
 O Paguei só muda para o fornecedor alternativo quando o principal prova que não criou a cobrança: credenciais em falta ou resposta HTTP 401/403. **Não** muda automaticamente após timeout, erro 5xx, rate limit ou resposta ambígua. Nesses casos, a cobrança pode já existir no fornecedor original; o Paguei mantém o estado pendente e exige reconciliação pelo mesmo identificador/idempotency key.
 
@@ -76,7 +116,7 @@ Os dois fornecedores têm de ter credenciais e segredos de webhook próprios. O 
 ## Limitações actuais do adaptador IZI Pay
 
 - Split bancário automático não é declarado como suportado; as transferências são geridas pelo fluxo de liquidação do Paguei.
-- Reembolsos não são iniciados por este adaptador; a API actual documenta reconciliação de reembolsos, não uma operação genérica de reembolso.
+- Reembolsos não são iniciados pelo adaptador IZI Pay; a API actual documenta reconciliação de reembolsos, não uma operação genérica de reembolso. O adaptador AppyPay também mantém reembolsos desactivados até o fluxo ser validado de ponta a ponta.
 - O modo Sandbox interno continua disponível quando não são fornecidas credenciais Sandbox reais. Esse modo testa o motor Paguei, não a conectividade real com IZI Pay.
 
 ## Procedimento de activação seguro
