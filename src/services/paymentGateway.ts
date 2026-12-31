@@ -373,6 +373,7 @@ export interface PaymentSystemHealth {
   ready: boolean;
   mode: 'production';
   providerCode: string;
+  fallbackProviderCode: string | null;
   providerConfigured: boolean;
   webhookSecretConfigured: boolean;
   databaseConfigured: boolean;
