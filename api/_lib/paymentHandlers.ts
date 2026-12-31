@@ -93,6 +93,7 @@ export async function handlePaymentHealth(req: ServerRequest, res: ServerRespons
     ready,
     mode: 'production',
     providerCode: config.paymentProviderCode,
+    fallbackProviderCode: config.paymentProviderFallbackCode || null,
     providerConfigured,
     webhookSecretConfigured,
     databaseConfigured: database.configured,
