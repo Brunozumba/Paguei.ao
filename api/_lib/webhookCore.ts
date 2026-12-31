@@ -287,27 +287,32 @@ export async function handlePaymentWebhook(
     return;
   }
 
-  const eventType = String(payload.event || payload.type || getHeader(req, 'x-izi-event-type')).trim();
+  const iziAccessKeyEvent = providerCode === 'izi_pay' && !iziSignature && Boolean(iziAccessKeyHeader);
+  const eventType = String(payload.event || payload.type || getHeader(req, 'x-izi-event-type') || (iziAccessKeyEvent ? 'payment.reference.paid' : '')).trim();
   const metadata = payload.metadata && typeof payload.metadata === 'object' ? payload.metadata as Record<string, unknown> : {};
   const custom = metadata.custom && typeof metadata.custom === 'object' ? metadata.custom as Record<string, unknown> : {};
   const referenceObject = safeObject(payload.reference);
   const rawReference = typeof payload.reference === 'string'
     ? payload.reference
-    : String(referenceObject.reference || referenceObject.referenceNumber || '');
-  const merchantTransactionId = String(custom.pagueiReference || payload.merchantTransactionId || rawReference).trim();
+    : String(referenceObject.reference || referenceObject.referenceNumber || payload.refPagamento || payload.merchantReferenceNumber || '');
+  const merchantTransactionId = String(custom.pagueiReference || payload.merchantTransactionId || payload.refPagamento || payload.merchantReferenceNumber || rawReference).trim();
   const operationId = String(payload.operationId || payload.internalId || payload.paymentId || payload.id || '').trim();
   const transactionId = String(
     providerCode === 'appy_pay'
       ? payload.merchantTransactionId || payload.id || operationId
-      : payload.providerTransactionId || payload.providerId || payload.transactionId ||
-        payload.ekwanzaTransactionId || payload.id || referenceObject.id || payload.paymentId || operationId || '',
+      : iziAccessKeyEvent
+        ? payload.refPagamento || payload.merchantReferenceNumber || payload.idTransacao || payload.id || ''
+        : payload.providerTransactionId || payload.providerId || payload.transactionId ||
+          payload.ekwanzaTransactionId || payload.id || referenceObject.id || payload.paymentId || operationId || '',
   ).trim();
   const responseStatus = payload.responseStatus && typeof payload.responseStatus === 'object'
     ? payload.responseStatus as Record<string, unknown>
     : {};
-  const operationStatus = String(payload.operationStatus || responseStatus.code || responseStatus.status || payload.status || '').trim();
+  const operationStatus = iziAccessKeyEvent
+    ? 'Completed'
+    : String(payload.operationStatus || responseStatus.code || responseStatus.status || payload.status || '').trim();
   const externalReference = String(custom.pagueiReference || payload.externalReference || rawReference || merchantTransactionId).trim();
-  const suppliedWebhookId = getHeader(req, 'x-webhook-id') || String(payload.eventId || payload.notificationId || '');
+  const suppliedWebhookId = getHeader(req, 'x-webhook-id') || String(payload.eventId || payload.notificationId || payload.Id || '');
   const webhookId = suppliedWebhookId || crypto.createHash('sha256')
     .update(`${providerCode}:${eventType}:${operationStatus}:`)
     .update(rawBody)
