@@ -244,3 +244,19 @@ test('IZI Pay status lookup uses the stored payment identifier and maps Complete
   assert.equal(result.ok, true);
   assert.equal(result.status, 'succeeded');
 });
+
+test('IZI Pay webhook HMAC verifies the exact raw body using Base64 signatures', async () => {
+  const crypto = await import('node:crypto');
+  const { verifyIziPayWebhook } = await import('../api/_lib/webhookCore.ts');
+  const secret = 'izi_webhook_secret_test';
+  const rawBody = Buffer.from(JSON.stringify({
+    paymentId: 'internal-payment-1',
+    status: 'Completed',
+    reference: 'PG-TEST-001',
+    metadata: { custom: { pagueiReference: 'PG-TEST-001' } },
+  }));
+  const signature = crypto.createHmac('sha256', secret).update(rawBody).digest('base64');
+  assert.equal(verifyIziPayWebhook(secret, rawBody, signature), true);
+  assert.equal(verifyIziPayWebhook('wrong-secret', rawBody, signature), false);
+  assert.equal(verifyIziPayWebhook(secret, Buffer.from('different body'), signature), false);
+});
