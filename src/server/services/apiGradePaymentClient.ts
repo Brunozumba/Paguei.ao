@@ -254,6 +254,12 @@ export class ApiGradePaymentProviderAdapter implements PaymentProviderAdapter {
         atmReferenceNumber: asString(payment.referenceNumber) || undefined,
         invoiceUrl: asString(payment.invoiceUrl) || undefined,
         splitConfirmedByProvider: payment.splitConfirmed === true,
+        providerMetadata: {
+          apiGradePaymentId,
+          apiGradeProviderCode: asString(payment.providerCode) || null,
+          apiGradeProviderTransactionId: asString(payment.providerTransactionId) || null,
+          apiGradeCallbackStatus: asString(payment.callbackStatus) || null,
+        },
         failureCode: asString(payment.failureCode) || undefined,
         failureMessage: asString(payment.failureMessage) || undefined,
       };
