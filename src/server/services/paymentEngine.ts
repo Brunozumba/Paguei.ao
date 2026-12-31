@@ -442,6 +442,8 @@ export async function listPayments(params: {
   };
 }
 
+const providerStatusProbeAt = new Map<string, number>();
+
 export async function getPaymentById(merchantId: string, paymentId: string): Promise<PaymentRecord> {
   const db = getDb();
   if (!db && process.env.NODE_ENV === 'production') {
@@ -462,6 +464,37 @@ export async function getPaymentById(merchantId: string, paymentId: string): Pro
   if (!found) {
     throw new ApiError(404, 'PAYMENT_NOT_FOUND', 'Pagamento não encontrado.');
   }
+
+  // Live pending payments are reconciled against the original provider on demand.
+  // A short in-process throttle prevents rapid UI polling from hammering the gateway.
+  if (found.environment === 'live' && found.status === 'pending' && found.providerTransactionId) {
+    const lastProbe = providerStatusProbeAt.get(found.id) || 0;
+    if (Date.now() - lastProbe >= 10000) {
+      providerStatusProbeAt.set(found.id, Date.now());
+      try {
+        const adapter = getPaymentAdapterByCode(found.providerCode, 'live');
+        const providerStatus = await adapter.getPayment(found.providerTransactionId, found.methodCode);
+        if (providerStatus.ok && ['succeeded', 'failed', 'cancelled'].includes(providerStatus.status)) {
+          await reconcilePaymentFromProviderWebhook({
+            reference: found.reference,
+            providerTransactionId: found.providerTransactionId,
+            status: providerStatus.status === 'succeeded' ? 'Liquidado' : 'Falhado',
+            event: providerStatus.status === 'succeeded' ? 'payment.confirmed' : 'payment.failed',
+          });
+          if (db) {
+            const refreshed = await db.select().from(schema.payments)
+              .where(and(eq(schema.payments.id, paymentId), eq(schema.payments.merchantId, merchantId)))
+              .limit(1);
+            if (refreshed[0]) return refreshed[0];
+          }
+          const refreshedMemory = getMemoryStore().payments.get(paymentId);
+          if (refreshedMemory) return refreshedMemory;
+        }
+      } catch {
+        // A failed status probe must not change a pending payment to failed.
+      }
+    }
+  }
   return found;
 }
 
@@ -481,7 +514,10 @@ export async function cancelPayment(params: {
 
   const adapter = getPaymentAdapterByCode(payment.providerCode, payment.environment === 'live' ? 'live' : 'test');
   if (payment.providerTransactionId) {
-    await adapter.cancelPayment(payment.providerTransactionId);
+    const cancellation = await adapter.cancelPayment(payment.providerTransactionId, payment.methodCode);
+    if (!cancellation.ok) {
+      throw new ApiError(502, 'PROVIDER_CANCEL_NOT_CONFIRMED', cancellation.message || 'O fornecedor não confirmou o cancelamento.');
+    }
   }
 
   const now = new Date();
@@ -541,12 +577,15 @@ export async function refundPayment(params: {
     );
   }
 
-  const adapter = getPaymentAdapterForEnvironment(payment.environment === 'live' ? 'live' : 'test');
+  const adapter = getPaymentAdapterByCode(payment.providerCode, payment.environment === 'live' ? 'live' : 'test');
   const providerRefund = await adapter.refundPayment(
     payment.providerTransactionId || payment.reference,
     refundAmount,
     params.reason,
   );
+  if (!providerRefund.supported || !providerRefund.ok) {
+    throw new ApiError(501, 'PROVIDER_REFUND_UNAVAILABLE', providerRefund.message || 'O fornecedor não confirmou o reembolso.');
+  }
 
   const now = new Date();
   const refund: RefundRecord = {
