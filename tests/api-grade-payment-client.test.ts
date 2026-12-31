@@ -106,7 +106,7 @@ test('Paguei adapter sends signed normalized charge to ApiGrade, not to any paym
     throw new Error(`Unexpected URL: ${String(url)}`);
   };
   const adapter = new ApiGradePaymentProviderAdapter('live', fetcher);
-  const result = await adapter.createPayment(paymentInput(), 'PG-ORDER-001');
+  const result = await adapter.createPayment(paymentInput());
   assert.equal(calls.length, 1);
   assert.equal(calls[0].url, 'https://api.apigrade.test/api/v1/payments/charges');
   assert.equal(calls[0].method, 'POST');
@@ -175,7 +175,7 @@ test('ambiguous ApiGrade POST outcome is recovered by the same idempotency key w
     throw new Error(`Unexpected URL: ${String(url)}`);
   };
   const adapter = new ApiGradePaymentProviderAdapter('live', fetcher);
-  const result = await adapter.createPayment(paymentInput(), 'PG-ORDER-001');
+  const result = await adapter.createPayment(paymentInput());
   assert.equal(calls, 2);
   assert.equal(result.providerTransactionId, 'pay_recovered_001');
   assert.equal(result.status, 'pending');
@@ -191,7 +191,7 @@ test('unrecoverable ambiguous ApiGrade outcome remains pending with a lookup han
     return new Response(JSON.stringify({ ok: false, error: 'PAYMENT_NOT_FOUND_FOR_IDEMPOTENCY_KEY' }), { status: 404 });
   };
   const adapter = new ApiGradePaymentProviderAdapter('live', fetcher);
-  const result = await adapter.createPayment(paymentInput(), 'PG-ORDER-001');
+  const result = await adapter.createPayment(paymentInput());
   assert.equal(result.ok, true);
   assert.equal(result.status, 'pending');
   assert.equal(result.providerTransactionId, 'idem:paguei-idem-001');
