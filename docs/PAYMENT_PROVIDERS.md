@@ -8,9 +8,9 @@ O adaptador utiliza a API actual da IZI Pay:
 
 1. Obtém um token OAuth 2.0 com `client_credentials`.
 2. Cria pagamentos Multicaixa Express através de `POST /api/payments` com `paymentType=GPO` e `metadata.paymentMethod=onetimepurchase`.
-3. Cria referências Multicaixa através de `POST /api/payments` com `paymentType=PPR` e `metadata.referenceType=Dynamic`.
-4. Consulta o estado em `GET /api/payments/{paymentId}`.
-5. Processa notificações assinadas no endpoint do Paguei.
+3. Cria referências Multicaixa através de `POST /api/references/ppr` com `referenceType=Dynamic` e uma referência numérica estável.
+4. Consulta GPO em `GET /api/payments/{paymentId}` e referências em `GET /api/references/ppr/{reference}`.
+5. Processa notificações assinadas para todos os canais ou Access-Key para referências.
 
 **Só o estado `Completed` significa que o dinheiro foi recebido.** `Pending` e `Processing` não são pagamentos concluídos.
 
@@ -23,7 +23,8 @@ Defina no ambiente de execução do servidor:
 - `IZIPAY_CLIENT_ID`
 - `IZIPAY_CLIENT_SECRET`
 - `IZIPAY_SCOPE=izi-api`
-- `IZIPAY_WEBHOOK_SECRET`
+- `IZIPAY_WEBHOOK_SECRET` — assinatura HMAC para webhook de todos os canais.
+- `IZIPAY_WEBHOOK_ACCESS_KEY` — alternativa para webhook exclusivo de referências (PPR).
 
 Para usar o Sandbox real no ambiente de testes, configure também:
 
@@ -41,9 +42,9 @@ Configure a notificação assinada para todos os canais e indique:
 
 `https://SEU-DOMINIO/api/payments/webhook`
 
-A integração valida `X-IZI-Signature` como HMAC-SHA256 em Base64 sobre os bytes exactos do corpo HTTP. O endpoint preserva o corpo bruto, verifica a assinatura em tempo constante, regista a entrega de forma idempotente na Neon e só depois reconcilia o pagamento.
+Para todos os canais, a integração valida `X-IZI-Signature` como HMAC-SHA256 em Base64 sobre os bytes exactos do corpo HTTP. Para callbacks exclusivos de referências, valida o cabeçalho `Access-Key`. O endpoint preserva o corpo bruto, verifica a autenticação em tempo constante, usa o campo `Id` da notificação PPR para idempotência e só depois reconcilia o pagamento. As respostas IZI incluem `Success: true`, `Obs` e `Id`.
 
-A configuração de callbacks que usa apenas `Access-Key` (em vez de assinatura HMAC) não é aceite por este adaptador. Peça à IZI Pay a modalidade de webhook assinada para todos os canais.
+Se escolher Access-Key para referências, configure `IZIPAY_WEBHOOK_ACCESS_KEY` em vez de usar a modalidade assinada. Para GPO e todos os canais, peça à IZI Pay a modalidade de webhook assinada.
 
 ## AppyPay — adaptador integrado
 
