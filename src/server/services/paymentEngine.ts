@@ -18,7 +18,7 @@ import {
 } from '../storage/store.ts';
 import { recordAuditLog } from './auditService.ts';
 import { sendPaymentConfirmedEmail } from './emailService.ts';
-import { getPaymentAdapterForEnvironment } from './paymentProviders.ts';
+import { getPaymentAdapterForEnvironment, isLivePaymentProviderConfigured } from './paymentProviders.ts';
 import { emitMerchantWebhookEvent } from './webhookEngine.ts';
 import { queueApiGradeEvent } from './apiGradeConnectService.ts';
 
@@ -87,6 +87,9 @@ export async function createPayment(params: {
   }
 
   if (params.environment === 'live') {
+    if (process.env.NODE_ENV === 'production' && !isLivePaymentProviderConfigured()) {
+      throw new ApiError(503, 'PAYMENT_PROVIDER_NOT_CONFIGURED', 'O fornecedor de pagamentos não está totalmente configurado. Nenhuma cobrança foi iniciada.');
+    }
     if (!params.idempotencyKey?.trim()) {
       throw new ApiError(400, 'IDEMPOTENCY_KEY_REQUIRED', 'Envie o cabeçalho Idempotency-Key para iniciar um pagamento de produção com segurança.');
     }
