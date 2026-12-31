@@ -1050,9 +1050,9 @@ export function AdminDashboard({
               <div className="p-4 rounded-2xl bg-[#0A0A0C] border border-zinc-800 text-white flex flex-col lg:flex-row lg:items-center justify-between gap-3 shrink-0">
                 <div className="min-w-0">
                   <div className="text-xs font-mono text-[#7DD3FC]">
-                    Produção Real (AOA) · Chave{' '}
-                    <span className={paymentHealth?.apiKeyConfigured ? 'text-emerald-400 font-bold' : 'text-[#FF5A1F] font-bold'}>
-                      {paymentHealth?.apiKeyConfigured ? 'Ativa' : 'Verificar'}
+                    Produção Real (AOA) · Fornecedor{' '}
+                    <span className={paymentHealth?.providerConfigured ? 'text-emerald-400 font-bold' : 'text-[#FF5A1F] font-bold'}>
+                      {paymentHealth?.providerConfigured ? 'Configurado' : 'Verificar'}
                     </span>{' '}
                     · BD{' '}
                     <span className={paymentHealth?.databaseConfigured ? 'text-emerald-400 font-bold' : 'text-zinc-400'}>
