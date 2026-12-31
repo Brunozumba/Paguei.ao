@@ -6,6 +6,7 @@ import {
 import { getPgPool, isNeonConfigured } from '../../src/server/db/client.ts';
 import { getStorageMode } from '../../src/server/storage/store.ts';
 import { reconcilePaymentFromProviderWebhook } from '../../src/server/services/paymentEngine.ts';
+import { getEnvConfig } from '../../src/server/config/env.ts';
 
 /**
  * Shared production payment webhook receiver core.
@@ -120,14 +121,17 @@ export function mapMoMenuPaymentStatus(
   eventType: string,
   operationStatus: string,
 ): { status: 'Liquidado' | 'Falhado' | null; event: string } {
-  if (['3', '4', '5'].includes(operationStatus)) {
+  const normalizedStatus = operationStatus.trim().toLowerCase();
+  const normalizedEvent = eventType.trim().toLowerCase();
+  if (['3', '4', '5', 'failed', 'cancelled', 'canceled', 'expired', 'declined', 'rejected'].includes(normalizedStatus)) {
     return { status: 'Falhado', event: eventType || 'payment.failed' };
   }
-  if (operationStatus === '1') {
+  if (['1', 'paid', 'completed', 'succeeded', 'confirmed'].includes(normalizedStatus)) {
     return { status: 'Liquidado', event: eventType || 'payment.confirmed' };
   }
-  if (eventType === 'payment.failed') return { status: 'Falhado', event: eventType };
-  if (eventType === 'payment.confirmed') return { status: 'Liquidado', event: eventType };
+  if (normalizedEvent.includes('paymentfailed') || normalizedEvent === 'payment.failed') return { status: 'Falhado', event: eventType };
+  if (normalizedEvent.includes('paymentcompleted') || normalizedEvent === 'payment.confirmed') return { status: 'Liquidado', event: eventType };
+
   return { status: null, event: eventType };
 }
 
@@ -151,6 +155,14 @@ export function verifySignedWebhook(
     .update(rawBody)
     .digest('hex');
   return safeHexEqual(expected, signature);
+}
+
+export function verifyIziPayWebhook(secret: string, rawBody: Buffer, signatureBase64: string): boolean {
+  if (!secret || !signatureBase64 || signatureBase64.length > 256) return false;
+  const expected = crypto.createHmac('sha256', secret).update(rawBody).digest();
+  let received: Buffer;
+  try { received = Buffer.from(signatureBase64, 'base64'); } catch { return false; }
+  return received.length === expected.length && crypto.timingSafeEqual(expected, received);
 }
 
 export async function handlePaymentWebhook(
@@ -178,12 +190,14 @@ export async function handlePaymentWebhook(
     return;
   }
 
+  const config = getEnvConfig();
+  const providerCode = config.paymentProviderCode || 'custom_http';
   const secret = getWebhookSecret();
   if (!secret) {
     res.status(503).json({
       received: false,
       error: 'WEBHOOK_SECRET_NOT_CONFIGURED',
-      message: 'Configure MOMENU_WEBHOOK_SECRET (ou MOMENU_API_KEY_WEBHOOK_SECRET) no servidor.',
+      message: 'Configure a chave secreta de webhook do fornecedor activo nas definições seguras do servidor.',
     });
     return;
   }
@@ -201,13 +215,15 @@ export async function handlePaymentWebhook(
   }
 
   const timestamp = getHeader(req, 'x-webhook-timestamp');
+  const iziSignature = getHeader(req, 'x-izi-signature');
   const signature =
+    iziSignature ||
     getHeader(req, 'x-webhook-signature') ||
     getHeader(req, 'x-paguei-signature') ||
     getHeader(req, 'x-momenu-signature');
-  // Require a timestamped HMAC for every request. Never accept the shared
-  // secret itself as a header: it is replayable and may leak through proxies.
-  const authenticated = verifySignedWebhook(secret, rawBody, timestamp, signature);
+  const authenticated = providerCode === 'izi_pay' && iziSignature
+    ? verifyIziPayWebhook(secret, rawBody, iziSignature)
+    : verifySignedWebhook(secret, rawBody, timestamp, signature);
 
   if (!authenticated) {
     await appendServerSystemLog(
@@ -235,17 +251,25 @@ export async function handlePaymentWebhook(
     return;
   }
 
-  const webhookId = getHeader(req, 'x-webhook-id');
-  const eventType = String(payload.event || payload.type || '').trim();
-  const merchantTransactionId = String(payload.merchantTransactionId || '').trim();
-  const operationId = String(payload.operationId || '').trim();
+  const eventType = String(payload.event || payload.type || getHeader(req, 'x-izi-event-type')).trim();
+  const metadata = payload.metadata && typeof payload.metadata === 'object' ? payload.metadata as Record<string, unknown> : {};
+  const custom = metadata.custom && typeof metadata.custom === 'object' ? metadata.custom as Record<string, unknown> : {};
+  const rawReference = typeof payload.reference === 'string'
+    ? payload.reference
+    : String((payload.reference as Record<string, unknown> | undefined)?.reference || '');
+  const merchantTransactionId = String(custom.pagueiReference || payload.merchantTransactionId || rawReference).trim();
+  const operationId = String(payload.operationId || payload.internalId || payload.paymentId || payload.id || '').trim();
   const transactionId = String(
-    payload.transactionId || payload.ekwanzaTransactionId || payload.id || operationId || '',
+    payload.providerTransactionId || payload.providerId || payload.transactionId ||
+    payload.ekwanzaTransactionId || payload.id || payload.paymentId || operationId || '',
   ).trim();
-  const operationStatus = String(payload.operationStatus || '').trim();
-  const externalReference = String(
-    payload.externalReference || merchantTransactionId || '',
-  ).trim();
+  const operationStatus = String(payload.status || payload.operationStatus || '').trim();
+  const externalReference = String(custom.pagueiReference || payload.externalReference || rawReference || merchantTransactionId).trim();
+  const suppliedWebhookId = getHeader(req, 'x-webhook-id') || String(payload.eventId || payload.notificationId || '');
+  const webhookId = suppliedWebhookId || crypto.createHash('sha256')
+    .update(`${providerCode}:${eventType}:${operationStatus}:`)
+    .update(rawBody)
+    .digest('hex');
   const invoiceUrl =
     typeof payload.invoiceUrl === 'string' && payload.invoiceUrl.startsWith('https://')
       ? payload.invoiceUrl
@@ -277,7 +301,7 @@ export async function handlePaymentWebhook(
     return;
   }
 
-  // Every non-test MoMenu event must carry its stable delivery identifier.
+  // Require a stable delivery identifier; derive one from the signed payload when the provider omits it.
   if (!webhookId || webhookId.length > 200 || /[\r\n\0]/.test(webhookId)) {
     res.status(400).json({ received: false, error: 'WEBHOOK_ID_REQUIRED' });
     return;
@@ -294,7 +318,7 @@ export async function handlePaymentWebhook(
   try {
     if (!pool) {
       // CI/dev runs use isolated process memory; never enabled in production.
-      const key = `momenu:${webhookId}`;
+      const key = `${providerCode}:${webhookId}`;
       const prior = nonProductionWebhookReceipts.get(key);
       if (prior && Date.now() - prior.updatedAt > 24 * 60 * 60 * 1000) {
         nonProductionWebhookReceipts.delete(key);
@@ -321,7 +345,7 @@ export async function handlePaymentWebhook(
       const claim = await pool.query(
         `INSERT INTO provider_webhook_receipts
            (id, provider, webhook_id, event_type, payload_hash, status, attempts, received_at, updated_at)
-         VALUES ($1, 'momenu', $2, $3, $4, 'processing', 1, now(), now())
+         VALUES ($1, $2, $3, $4, $5, 'processing', 1, now(), now())
          ON CONFLICT (provider, webhook_id) DO UPDATE
            SET status = 'processing',
                attempts = provider_webhook_receipts.attempts + 1,
@@ -334,14 +358,14 @@ export async function handlePaymentWebhook(
                  AND provider_webhook_receipts.updated_at < now() - interval '5 minutes')
            )
          RETURNING id`,
-        [`momenu:${webhookId}`, webhookId, eventType || 'payment.status', payloadHash],
+        [`${providerCode}:${webhookId}`, providerCode, webhookId, eventType || 'payment.status', payloadHash],
       );
       receiptClaimed = (claim.rowCount ?? 0) > 0;
       if (!receiptClaimed) {
         const existing = await pool.query(
           `SELECT status, payload_hash FROM provider_webhook_receipts
-           WHERE provider = 'momenu' AND webhook_id = $1 LIMIT 1`,
-          [webhookId],
+           WHERE provider = $2 AND webhook_id = $1 LIMIT 1`,
+          [webhookId, providerCode],
         );
         const prior = existing.rows[0] as { status: string; payload_hash: string } | undefined;
         if (prior?.payload_hash !== payloadHash) {
@@ -364,10 +388,7 @@ export async function handlePaymentWebhook(
     return;
   }
 
-  // MoMenu documents status 1 as paid and 3/4/5 as cancelled/expired,
-  // failed/declined, or error. Invoice issuance is not itself proof of
-  // settlement, although operationStatus 1 confirms that the payment is paid.
-  // These non-success states are failures, never refunds.
+  // Normalize provider-specific status values. Only an explicit completed/paid state settles funds.
   const { status: nextStatus, event: normalizedEvent } = mapMoMenuPaymentStatus(eventType, operationStatus);
 
   let reconciled: { matched: boolean; paymentId?: string; merchantId?: string } = { matched: false };
@@ -400,12 +421,12 @@ export async function handlePaymentWebhook(
       const finalized = await pool.query(
         `UPDATE provider_webhook_receipts
          SET status = 'processed', processed_at = now(), updated_at = now(), last_error = NULL
-         WHERE provider = 'momenu' AND webhook_id = $1`,
-        [webhookId],
+         WHERE provider = $2 AND webhook_id = $1`,
+        [webhookId, providerCode],
       );
       if ((finalized.rowCount ?? 0) !== 1) throw new Error('WEBHOOK_RECEIPT_FINALIZE_FAILED');
     } else {
-      nonProductionWebhookReceipts.set(`momenu:${webhookId}`, { payloadHash, status: 'processed', updatedAt: Date.now() });
+      nonProductionWebhookReceipts.set(`${providerCode}:${webhookId}`, { payloadHash, status: 'processed', updatedAt: Date.now() });
     }
   } catch (error) {
     const message = error instanceof Error ? error.message : 'WEBHOOK_PROCESSING_FAILED';
@@ -417,7 +438,7 @@ export async function handlePaymentWebhook(
         [webhookId, message.slice(0, 240)],
       ).catch(() => {});
     } else {
-      nonProductionWebhookReceipts.set(`momenu:${webhookId}`, { payloadHash, status: 'failed', updatedAt: Date.now() });
+      nonProductionWebhookReceipts.set(`${providerCode}:${webhookId}`, { payloadHash, status: 'failed', updatedAt: Date.now() });
     }
     res.status(503).json({ received: false, error: 'WEBHOOK_PROCESSING_FAILED', retry: true });
     return;
