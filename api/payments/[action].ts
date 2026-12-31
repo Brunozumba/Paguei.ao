@@ -1,4 +1,4 @@
-import type { ApiRequest, ApiResponse } from '../_lib/paymentCore.ts';
+import type { ServerRequest as ApiRequest, ServerResponse as ApiResponse } from '../../src/server/lib/http.ts';
 import { ensureNeonSchemaReady } from '../../src/server/db/autoMigrate.ts';
 import { isNeonConfigured } from '../../src/server/db/client.ts';
 import {
