@@ -97,7 +97,7 @@ export function getEnvConfig() {
       deriveScopedSecret('webhook', ephemeralFallbackSecrets.webhook),
     paymentProviderCode: (process.env.PAYMENT_PROVIDER_CODE || 'custom_http').trim().toLowerCase(),
     paymentProviderApiKey: (process.env.PAYMENT_PROVIDER_API_KEY || '').trim(),
-    paymentProviderBaseUrl: (process.env.PAYMENT_PROVIDER_BASE_URL || '').trim().replace(/\\/+$/, ''),
+    paymentProviderBaseUrl: (process.env.PAYMENT_PROVIDER_BASE_URL || '').trim().replace(/\/+$/, ''),
     paymentProviderCreatePath: (process.env.PAYMENT_PROVIDER_CREATE_PATH || '').trim(),
     paymentProviderStatusPath: (process.env.PAYMENT_PROVIDER_STATUS_PATH || '').trim(),
     paymentProviderAuthHeader: (process.env.PAYMENT_PROVIDER_AUTH_HEADER || 'Authorization').trim(),
