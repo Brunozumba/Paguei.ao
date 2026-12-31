@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import { getEnvConfig } from '../config/env.ts';
 import { generateId } from '../lib/crypto.ts';
 
@@ -386,6 +387,210 @@ export class IziPayProviderAdapter implements PaymentProviderAdapter {
 
   async refundPayment(): Promise<ProviderRefundResult> {
     return { ok: false, supported: false, status: 'failed', message: 'Os reembolsos devem ser reconciliados e tratados pelo canal acordado com o fornecedor.' };
+  }
+}
+
+
+const cachedAppyPayTokens = new Map<string, { token: string; expiresAt: number }>();
+
+export function clearAppyPayTokenCacheForTests(): void {
+  cachedAppyPayTokens.clear();
+}
+
+function appyPayStatus(body: Record<string, unknown>): 'pending' | 'succeeded' | 'failed' {
+  const responseStatus = safeObject(body.responseStatus);
+  const status = String(responseStatus.status ?? body.status ?? '').toLowerCase();
+  const code = Number(responseStatus.code ?? body.code);
+  if (['completed', 'paid', 'confirmed', 'liquidado'].includes(status) || (code === 100 && responseStatus.successful === true)) return 'succeeded';
+  if (['failed', 'declined', 'rejected', 'expired', 'cancelled', 'canceled', 'error'].includes(status) || responseStatus.successful === false) return 'failed';
+  return 'pending';
+}
+
+export class AppyPayProviderAdapter implements PaymentProviderAdapter {
+  readonly code = 'appy_pay';
+  readonly supportsSplit = false;
+  readonly supportsRefunds = false;
+
+  constructor(
+    private readonly config = getEnvConfig(),
+    private readonly fetcher: typeof fetch = fetch,
+  ) {}
+
+  private get baseUrl(): string {
+    const parsed = new URL(this.config.appyPayBaseUrl);
+    if (this.config.isProd && parsed.protocol !== 'https:') throw new Error('APPYPAY_HTTPS_REQUIRED');
+    return this.config.appyPayBaseUrl.replace(/\/+$/, '');
+  }
+
+  private async accessToken(): Promise<string> {
+    const cacheKey = `${this.config.appyPayTokenUrl}:${this.config.appyPayClientId}:${this.config.appyPayResourceId}`;
+    const cached = cachedAppyPayTokens.get(cacheKey);
+    if (cached && cached.expiresAt > Date.now() + 30000) return cached.token;
+    if (!this.config.appyPayTokenUrl || !this.config.appyPayClientId ||
+        !this.config.appyPayClientSecret || !this.config.appyPayResourceId) {
+      throw new Error('APPYPAY_CREDENTIALS_MISSING');
+    }
+    const form = new URLSearchParams({
+      grant_type: 'client_credentials',
+      client_id: this.config.appyPayClientId,
+      client_secret: this.config.appyPayClientSecret,
+      resource: this.config.appyPayResourceId,
+    });
+    const response = await this.fetcher(this.config.appyPayTokenUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json' },
+      body: form.toString(),
+      signal: AbortSignal.timeout(this.config.paymentProviderTimeoutMs),
+    });
+    const body = safeObject(await response.json().catch(() => ({})));
+    if (!response.ok || typeof body.access_token !== 'string') throw new Error('APPYPAY_AUTHENTICATION_FAILED');
+    const expiresIn = Math.max(60, Number(body.expires_in) || 3600);
+    cachedAppyPayTokens.set(cacheKey, { token: body.access_token, expiresAt: Date.now() + expiresIn * 1000 });
+    return body.access_token;
+  }
+
+  private async requestHeaders(): Promise<Record<string, string>> {
+    return {
+      Authorization: `Bearer ${await this.accessToken()}`,
+      Accept: 'application/json',
+      'Content-Type': 'application/json',
+    };
+  }
+
+  private merchantTransactionId(input: ProviderCreatePaymentInput): string {
+    return crypto.createHash('sha256')
+      .update(`${input.merchantId}:${input.reference}`)
+      .digest('hex')
+      .slice(0, 15)
+      .toUpperCase();
+  }
+
+  private referenceNumber(input: ProviderCreatePaymentInput): string {
+    const digest = crypto.createHash('sha256').update(`reference:${input.merchantId}:${input.reference}`).digest('hex');
+    return String(parseInt(digest.slice(0, 8), 16) % 1_000_000_000).padStart(9, '0');
+  }
+
+  private async readExisting(tokenHeaders: Record<string, string>, merchantTransactionId: string): Promise<ProviderCreatePaymentResult | null> {
+    const response = await this.fetcher(`${this.baseUrl}/v2.0/charges/${encodeURIComponent(merchantTransactionId)}`, {
+      method: 'GET', headers: tokenHeaders, signal: AbortSignal.timeout(this.config.paymentProviderTimeoutMs),
+    });
+    if (response.status === 404) return null;
+    if (!response.ok) {
+      return { ok: false, providerCode: this.code, status: 'pending', splitConfirmedByProvider: false,
+        failureCode: 'PROVIDER_RESULT_UNKNOWN', failureMessage: 'Não foi possível consultar uma cobrança anterior; não foi enviada uma nova cobrança.' };
+    }
+    const body = safeObject(await response.json().catch(() => ({})));
+    return this.mapChargeResult(body, merchantTransactionId);
+  }
+
+  private mapChargeResult(body: Record<string, unknown>, merchantTransactionId: string): ProviderCreatePaymentResult {
+    const responseStatus = safeObject(body.responseStatus);
+    const reference = safeObject(responseStatus.reference ?? body.reference);
+    const status = appyPayStatus(body);
+    const accepted = responseStatus.successful !== false;
+    return {
+      ok: accepted && status !== 'failed',
+      providerCode: this.code,
+      providerTransactionId: merchantTransactionId,
+      status,
+      entityCode: typeof reference.entity === 'string' ? reference.entity : undefined,
+      atmReferenceNumber: typeof reference.referenceNumber === 'string' ? reference.referenceNumber : undefined,
+      invoiceUrl: typeof body.paymentUrl === 'string' ? body.paymentUrl : undefined,
+      splitConfirmedByProvider: false,
+      providerMetadata: {
+        merchantTransactionId,
+        chargeId: typeof body.id === 'string' ? body.id : undefined,
+        entity: typeof reference.entity === 'string' ? reference.entity : undefined,
+        referenceNumber: typeof reference.referenceNumber === 'string' ? reference.referenceNumber : undefined,
+      },
+      failureCode: status === 'failed' ? String(responseStatus.code ?? 'APPYPAY_PAYMENT_FAILED') : undefined,
+      failureMessage: status === 'failed' ? String(responseStatus.message ?? 'O fornecedor recusou o pagamento.') : undefined,
+    };
+  }
+
+  async createPayment(input: ProviderCreatePaymentInput): Promise<ProviderCreatePaymentResult> {
+    const isReference = input.methodCode === 'bank_reference';
+    const apiKey = isReference ? this.config.appyPayRefApiKey : this.config.appyPayGpoApiKey;
+    if (!apiKey) {
+      return { ok: false, providerCode: this.code, status: 'failed', splitConfirmedByProvider: false,
+        failureCode: 'PROVIDER_CREDENTIALS_MISSING', failureMessage: `A API Key do método ${isReference ? 'REF' : 'GPO'} não está configurada.` };
+    }
+    const merchantTransactionId = this.merchantTransactionId(input);
+    try {
+      const headers = await this.requestHeaders();
+      const existing = await this.readExisting(headers, merchantTransactionId);
+      if (existing) return existing;
+      const paymentInfo = isReference
+        ? {
+            referenceNumber: this.referenceNumber(input),
+            dueDate: new Date(Date.now() + 72 * 60 * 60 * 1000).toISOString(),
+          }
+        : { phoneNumber: input.customerPhone.replace(/\D/g, '').replace(/^244/, '').slice(-9) };
+      const payload = {
+        amount: input.amountAoa,
+        currency: 'AOA',
+        description: input.productName.replace(/[^A-Za-z0-9 ]/g, ' ').slice(0, 80).trim() || 'Pagamento PAGUEI',
+        merchantTransactionId,
+        paymentMethod: `${isReference ? 'REF' : 'GPO'}_${apiKey}`,
+        paymentInfo,
+      };
+      const response = await this.fetcher(`${this.baseUrl}/v2.0/charges`, {
+        method: 'POST', headers, body: JSON.stringify(payload),
+        signal: AbortSignal.timeout(this.config.paymentProviderTimeoutMs),
+      });
+      const body = safeObject(await response.json().catch(() => ({})));
+      if (response.status === 401 || response.status === 403) {
+        return { ok: false, providerCode: this.code, status: 'failed', splitConfirmedByProvider: false,
+          failureCode: 'PROVIDER_AUTH_REJECTED', failureMessage: 'O fornecedor recusou as credenciais ou a API Key do método.' };
+      }
+      if (response.status >= 500 || response.status === 408 || response.status === 429) {
+        return { ok: false, providerCode: this.code, providerTransactionId: merchantTransactionId,
+          status: 'pending', splitConfirmedByProvider: false, failureCode: 'PROVIDER_RESULT_UNKNOWN',
+          failureMessage: 'O fornecedor não confirmou o resultado. A cobrança ficou pendente de reconciliação.' };
+      }
+      if (response.status === 409) {
+        const reconciled = await this.readExisting(headers, merchantTransactionId);
+        return reconciled || { ok: false, providerCode: this.code, providerTransactionId: merchantTransactionId,
+          status: 'pending', splitConfirmedByProvider: false, failureCode: 'PROVIDER_RESULT_UNKNOWN',
+          failureMessage: 'A referência já existe no fornecedor, mas o estado não pôde ser confirmado.' };
+      }
+      const responseStatus = safeObject(body.responseStatus);
+      if (!response.ok || responseStatus.successful === false) {
+        return { ok: false, providerCode: this.code, status: 'failed', splitConfirmedByProvider: false,
+          failureCode: String(responseStatus.code ?? `HTTP_${response.status}`),
+          failureMessage: String(responseStatus.message ?? 'O fornecedor recusou o pedido de pagamento.') };
+      }
+      return this.mapChargeResult(body, merchantTransactionId);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : '';
+      const isAuth = message === 'APPYPAY_CREDENTIALS_MISSING' || message === 'APPYPAY_AUTHENTICATION_FAILED';
+      return { ok: false, providerCode: this.code, providerTransactionId: merchantTransactionId,
+        status: isAuth ? 'failed' : 'pending', splitConfirmedByProvider: false,
+        failureCode: isAuth ? 'PROVIDER_AUTH_REJECTED' : 'PROVIDER_RESULT_UNKNOWN',
+        failureMessage: isAuth ? 'Não foi possível autenticar no fornecedor. Verifique as credenciais.' : 'Não foi possível confirmar a resposta. Não repita a cobrança; consulte o estado pela mesma referência.' };
+    }
+  }
+
+  async getPayment(providerTransactionId: string): Promise<ProviderStatusResult> {
+    try {
+      const headers = await this.requestHeaders();
+      const response = await this.fetcher(`${this.baseUrl}/v2.0/charges/${encodeURIComponent(providerTransactionId)}`, {
+        method: 'GET', headers, signal: AbortSignal.timeout(this.config.paymentProviderTimeoutMs),
+      });
+      if (!response.ok) return { ok: false, status: 'pending', failureReason: `HTTP_${response.status}` };
+      const body = safeObject(await response.json());
+      return { ok: true, status: appyPayStatus(body) };
+    } catch {
+      return { ok: false, status: 'pending', failureReason: 'PROVIDER_STATUS_UNAVAILABLE' };
+    }
+  }
+
+  async cancelPayment(): Promise<{ ok: boolean; message: string }> {
+    return { ok: false, message: 'O cancelamento de cobranças não está disponível neste adaptador.' };
+  }
+
+  async refundPayment(): Promise<ProviderRefundResult> {
+    return { ok: false, supported: false, status: 'failed', message: 'O reembolso requer validação do identificador original e do método GPO; não foi activado neste fluxo.' };
   }
 }
 
