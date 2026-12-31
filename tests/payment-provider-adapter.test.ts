@@ -560,3 +560,42 @@ test('IZI Pay PPR Access-Key callback is authenticated and acknowledged with req
     }
   }
 });
+
+test('IZI Pay reference status uses the dedicated PPR status endpoint', async () => {
+  clearIziPayTokenCacheForTests();
+  const urls: string[] = [];
+  const fetcher: typeof fetch = async (url) => {
+    urls.push(String(url));
+    if (String(url).endsWith('/connect/token')) {
+      return new Response(JSON.stringify({ access_token: 'ppr-status-token', expires_in: 3600 }), { status: 200 });
+    }
+    return new Response(JSON.stringify({
+      reference: '123456789',
+      status: 'Completed',
+      referenceStatus: 'Paid',
+      entity: '00273',
+    }), { status: 200 });
+  };
+  const adapter = new IziPayProviderAdapter(iziConfig(), fetcher);
+  const result = await adapter.getPayment('123456789', 'bank_reference');
+  assert.equal(urls[1], 'https://pay-sandbox.izipay.ao/api/references/ppr/123456789');
+  assert.equal(result.ok, true);
+  assert.equal(result.status, 'succeeded');
+});
+
+test('IZI Pay can cancel an unpaid PPR reference through the documented DELETE endpoint', async () => {
+  clearIziPayTokenCacheForTests();
+  const urls: Array<{ url: string; method?: string }> = [];
+  const fetcher: typeof fetch = async (url, init) => {
+    urls.push({ url: String(url), method: init?.method });
+    if (String(url).endsWith('/connect/token')) {
+      return new Response(JSON.stringify({ access_token: 'ppr-cancel-token', expires_in: 3600 }), { status: 200 });
+    }
+    return new Response(null, { status: 204 });
+  };
+  const adapter = new IziPayProviderAdapter(iziConfig(), fetcher);
+  const result = await adapter.cancelPayment('123456789', 'bank_reference');
+  assert.equal(urls[1].url, 'https://pay-sandbox.izipay.ao/api/references/ppr/123456789');
+  assert.equal(urls[1].method, 'DELETE');
+  assert.equal(result.ok, true);
+});
