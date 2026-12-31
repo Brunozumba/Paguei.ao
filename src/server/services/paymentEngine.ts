@@ -437,6 +437,8 @@ export async function listPayments(params: {
   };
 }
 
+const apiGradeStatusProbeAt = new Map<string, number>();
+
 export async function getPaymentById(merchantId: string, paymentId: string): Promise<PaymentRecord> {
   const db = getDb();
   if (!db && process.env.NODE_ENV === 'production') {
@@ -456,6 +458,37 @@ export async function getPaymentById(merchantId: string, paymentId: string): Pro
   }
   if (!found) {
     throw new ApiError(404, 'PAYMENT_NOT_FOUND', 'Pagamento não encontrado.');
+  }
+
+  // Reconcile pending ApiGrade operations automatically when the dashboard checks status.
+  if (found.providerCode === 'apigrade' && found.status === 'pending' && found.providerTransactionId) {
+    const lastProbe = apiGradeStatusProbeAt.get(found.id) || 0;
+    if (Date.now() - lastProbe >= 10000) {
+      apiGradeStatusProbeAt.set(found.id, Date.now());
+      try {
+        const adapter = getPaymentAdapterForEnvironment(found.environment === 'live' ? 'live' : 'test');
+        const status = await adapter.getPayment(found.providerTransactionId);
+        if (status.ok && ['succeeded', 'failed', 'cancelled'].includes(status.status)) {
+          await reconcilePaymentFromProviderWebhook({
+            reference: found.reference,
+            providerTransactionId: found.providerTransactionId,
+            amountAoa: found.amountAoa,
+            status: status.status === 'succeeded' ? 'succeeded' : 'failed',
+            invoiceUrl: status.invoiceUrl,
+          });
+          if (db) {
+            const rows = await db.select().from(schema.payments)
+              .where(and(eq(schema.payments.id, paymentId), eq(schema.payments.merchantId, merchantId)))
+              .limit(1);
+            if (rows[0]) return rows[0];
+          }
+          const memoryPayment = getMemoryStore().payments.get(paymentId);
+          if (memoryPayment) return memoryPayment;
+        }
+      } catch {
+        // A failed status check never changes a pending operation to failed.
+      }
+    }
   }
   return found;
 }
