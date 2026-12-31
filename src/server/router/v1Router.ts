@@ -775,6 +775,46 @@ export async function handleV1Route(
         return;
       }
 
+      if (sub1 === 'payments' && sub2 === 'status' && method === 'POST') {
+        const body = parseBody(z.object({
+          reference: z.string().min(2).max(80),
+          checkoutToken: z.string().min(20).max(8192).optional(),
+          paymentLinkSlug: z.string().min(2).max(100).optional(),
+        }).refine((value) => Boolean(value.checkoutToken) !== Boolean(value.paymentLinkSlug), {
+          message: 'Envie exactamente um checkoutToken ou paymentLinkSlug.',
+        }), req.body);
+        let merchantId = '';
+        let rateKey = '';
+        if (body.checkoutToken) {
+          const token = verifyPublicCheckoutToken(body.checkoutToken);
+          if (!token) throw new ApiError(401, 'PUBLIC_CHECKOUT_TOKEN_INVALID', 'O link de checkout é inválido ou expirou.');
+          merchantId = token.merchantId;
+          rateKey = token.tokenId;
+        } else {
+          const link = await findPublicPaymentLinkBySlug(body.paymentLinkSlug!);
+          if (!link) throw new ApiError(404, 'PAYMENT_LINK_NOT_FOUND', 'Link de pagamento não encontrado.');
+          merchantId = String(link.merchantId || '');
+          rateKey = body.paymentLinkSlug!;
+        }
+        const merchant = merchantId ? await repo.findMerchantById(merchantId) : null;
+        if (!merchant || merchant.suspensionReason) {
+          throw new ApiError(404, 'PUBLIC_CHECKOUT_MERCHANT_UNAVAILABLE', 'Este checkout já não está disponível.');
+        }
+        enforceRateLimit({
+          scopeKey: `public-payment-status:${rateKey}:${ip}`,
+          maxRequests: 60,
+          windowMs: 60_000,
+          ipAddress: ip,
+        });
+        const stored = await findPaymentByReferenceOrProviderId({ reference: body.reference });
+        if (!stored || stored.merchantId !== merchantId) {
+          throw new ApiError(404, 'PAYMENT_NOT_FOUND', 'Pagamento não encontrado.');
+        }
+        const payment = await getPaymentById(merchantId, stored.id);
+        sendOk(res, { payment });
+        return;
+      }
+
       if (sub1 === 'payments' && method === 'POST') {
         const body = parseBody(z.object({
           checkoutToken: z.string().min(20).max(8192),
