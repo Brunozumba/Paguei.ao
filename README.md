@@ -11,7 +11,7 @@ Plataforma própria de pagamentos online com **backend próprio**, **Neon Postgr
 - **Base de Dados**: **Neon PostgreSQL** com **Drizzle ORM** (`src/server/db/schema.ts`, 38 tabelas relacionais multitenant + migrations versionadas em `drizzle/`).
 - **Autenticação**: Sistema próprio (`scrypt`, sessões HTTP-only com rotação, proteção CSRF, verificação de e-mail, recuperação de palavra-passe e RBAC).
 - **Provisionamento Automático da API**: Ao confirmar o e-mail (`POST /api/v1/auth/verify-email`), o backend cria automaticamente o utilizador, perfil, workspace do comerciante, ambiente Sandbox, aplicação e a primeira API Key criptográfica (`pk_test_...` / `sk_test_...`, guardada apenas em hash HMAC-SHA256 com pepper e exibida uma única vez).
-- **Payment Engine**: contrato único `PaymentProviderAdapter`, Sandbox interno, adaptador IZI Pay (OAuth 2.0) e adaptador HTTP JSON configurável. As credenciais ficam exclusivamente no servidor.
+- **Payment Engine**: contrato único `PaymentProviderAdapter`, Sandbox interno, adaptadores IZI Pay e AppyPay, além de adaptador HTTP JSON configurável. As credenciais ficam exclusivamente no servidor.
 
 ---
 
