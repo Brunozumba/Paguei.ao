@@ -476,3 +476,46 @@ test('AppyPay callback Basic authentication validates configured credentials', a
   assert.equal(verifyAppyPayWebhook('webhook-user', 'wrong-password', authorization), false);
   assert.equal(verifyAppyPayWebhook('webhook-user', 'webhook-password', 'Bearer token'), false);
 });
+
+test('IZI Pay webhook acknowledges a valid signed test event with Success true', async () => {
+  const crypto = await import('node:crypto');
+  const { handlePaymentWebhook } = await import('../api/_lib/webhookCore.ts');
+  const names = ['NODE_ENV', 'PAYMENT_PROVIDER_CODE', 'IZIPAY_WEBHOOK_SECRET'];
+  const previous = new Map(names.map((name) => [name, process.env[name]]));
+  try {
+    process.env.NODE_ENV = 'test';
+    process.env.PAYMENT_PROVIDER_CODE = 'izi_pay';
+    process.env.IZIPAY_WEBHOOK_SECRET = 'izi-hook-test-secret';
+    const rawBody = Buffer.from(JSON.stringify({
+      event: 'webhook.test',
+      test: true,
+      merchantTransactionId: 'TEST-IZI-001',
+      operationStatus: 'test',
+    }));
+    const signature = crypto.createHmac('sha256', process.env.IZIPAY_WEBHOOK_SECRET).update(rawBody).digest('base64');
+    let status = 0;
+    let responseBody: Record<string, unknown> = {};
+    const response = {
+      status(code: number) { status = code; return response; },
+      json(payload: unknown) { responseBody = payload as Record<string, unknown>; },
+    };
+    await handlePaymentWebhook({
+      method: 'POST',
+      headers: {
+        'x-izi-signature': signature,
+        'x-izi-event-type': 'webhook.test',
+        'x-webhook-id': 'izi-test-webhook-001',
+      },
+      rawBody,
+    }, response);
+    assert.equal(status, 200);
+    assert.equal(responseBody.Success, true);
+    assert.equal(responseBody.received, true);
+  } finally {
+    for (const name of names) {
+      const value = previous.get(name);
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+  }
+});
