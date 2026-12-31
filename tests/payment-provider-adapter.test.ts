@@ -531,6 +531,7 @@ test('IZI Pay PPR Access-Key callback is authenticated and acknowledged with req
     assert.equal(verifyIziPayAccessKey('ppr-access-key-test', 'ppr-access-key-test'), true);
     assert.equal(verifyIziPayAccessKey('wrong-key', 'ppr-access-key-test'), false);
     const rawBody = Buffer.from(JSON.stringify({
+      event: 'webhook.test',
       test: true,
       idTransacao: 'transaction-test',
       refPagamento: '123456789',
