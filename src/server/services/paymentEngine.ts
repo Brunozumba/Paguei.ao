@@ -671,6 +671,7 @@ export async function reconcilePaymentFromProviderWebhook(params: {
   reference?: string;
   providerTransactionId?: string;
   status: 'succeeded' | 'failed';
+  amountAoa?: number;
   invoiceUrl?: string;
   splitStatus?: 'pending' | 'processing' | 'completed' | 'partial' | 'failed';
 }): Promise<{ matched: boolean; paymentId?: string; merchantId?: string }> {
@@ -722,6 +723,9 @@ export async function reconcilePaymentFromProviderWebhook(params: {
   }
 
   if (!payment) return { matched: false };
+  if (params.amountAoa !== undefined && Number.isFinite(params.amountAoa) && Math.round(params.amountAoa) !== payment.amountAoa) {
+    throw new ApiError(409, 'WEBHOOK_AMOUNT_MISMATCH', 'O montante recebido no webhook não corresponde ao pagamento registado.');
+  }
 
   // Do not repeat ledger, merchant webhook or email side effects for the same final payment state.
   if (payment.status === params.status || (payment.status === 'succeeded' && params.status === 'failed')) {
