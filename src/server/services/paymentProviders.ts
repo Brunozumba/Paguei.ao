@@ -384,8 +384,21 @@ export class IziPayProviderAdapter implements PaymentProviderAdapter {
 }
 
 export function getPaymentAdapterForEnvironment(environment: 'test' | 'live'): PaymentProviderAdapter {
-  if (environment !== 'live') return new SandboxProviderAdapter();
   const config = getEnvConfig();
+  if (environment === 'test') {
+    if (config.paymentProviderCode === 'izi_pay' && config.iziPaySandboxClientId && config.iziPaySandboxClientSecret) {
+      return new IziPayProviderAdapter({
+        ...config,
+        isProd: false,
+        iziPayBaseUrl: config.iziPaySandboxBaseUrl,
+        iziPayClientId: config.iziPaySandboxClientId,
+        iziPayClientSecret: config.iziPaySandboxClientSecret,
+        iziPayScope: config.iziPaySandboxScope,
+        iziPayWebhookSecret: config.iziPaySandboxWebhookSecret,
+      });
+    }
+    return new SandboxProviderAdapter();
+  }
   return config.paymentProviderCode === 'izi_pay'
     ? new IziPayProviderAdapter(config)
     : new HttpJsonPaymentProviderAdapter(config);
