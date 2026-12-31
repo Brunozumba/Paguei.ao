@@ -221,7 +221,7 @@ export async function handlePaymentWebhook(
     getHeader(req, 'x-webhook-signature') ||
     getHeader(req, 'x-paguei-signature') ||
     getHeader(req, 'x-momenu-signature');
-  const authenticated = providerCode === 'izi_pay' && iziSignature
+  const authenticated = providerCode === 'izi_pay'
     ? verifyIziPayWebhook(secret, rawBody, iziSignature)
     : verifySignedWebhook(secret, rawBody, timestamp, signature);
 
@@ -434,8 +434,8 @@ export async function handlePaymentWebhook(
       await pool.query(
         `UPDATE provider_webhook_receipts
          SET status = 'failed', updated_at = now(), last_error = $2
-         WHERE provider = 'momenu' AND webhook_id = $1`,
-        [webhookId, message.slice(0, 240)],
+         WHERE provider = $3 AND webhook_id = $1`,
+        [webhookId, message.slice(0, 240), providerCode],
       ).catch(() => {});
     } else {
       nonProductionWebhookReceipts.set(`${providerCode}:${webhookId}`, { payloadHash, status: 'failed', updatedAt: Date.now() });
