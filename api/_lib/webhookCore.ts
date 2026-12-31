@@ -164,18 +164,29 @@ export function verifyIziPayWebhook(secret: string, rawBody: Buffer, signatureBa
   return received.length === expected.length && crypto.timingSafeEqual(expected, received);
 }
 
+export function verifyAppyPayWebhook(username: string, password: string, authorization: string): boolean {
+  if (!username || !password || !authorization.startsWith('Basic ') || authorization.length > 2048) return false;
+  const expected = Buffer.from(`${username}:${password}`, 'utf8');
+  let received: Buffer;
+  try { received = Buffer.from(authorization.slice(6).trim(), 'base64'); } catch { return false; }
+  return received.length === expected.length && crypto.timingSafeEqual(received, expected);
+}
+
 export async function handlePaymentWebhook(
   req: RawWebhookRequest,
   res: RawWebhookResponse,
   serviceName = 'PAGUEI! Payment Webhook Receiver',
 ): Promise<void> {
   if (req.method === 'GET') {
-    const secretConfigured = Boolean(getWebhookSecret());
+    const config = getEnvConfig();
+    const secretConfigured = config.paymentProviderCode === 'appy_pay'
+      ? Boolean(config.appyPayWebhookUsername && config.appyPayWebhookPassword)
+      : Boolean(getWebhookSecret());
     res.status(200).json({
       ok: true,
       service: serviceName,
       mode: 'production',
-      signature: getEnvConfig().paymentProviderCode === 'izi_pay' ? 'HMAC-SHA256-BASE64' : 'HMAC-SHA256',
+      signature: getEnvConfig().paymentProviderCode === 'izi_pay' ? 'HMAC-SHA256-BASE64' : getEnvConfig().paymentProviderCode === 'appy_pay' ? 'HTTP-BASIC-AUTH' : 'HMAC-SHA256',
       secretConfigured,
       databaseConfigured: isNeonConfigured(),
       storageMode: getStorageMode(),
@@ -192,17 +203,22 @@ export async function handlePaymentWebhook(
   const config = getEnvConfig();
   const iziSignatureHeader = getHeader(req, 'x-izi-signature');
   const genericSignatureHeader = getHeader(req, 'x-webhook-signature') || getHeader(req, 'x-paguei-signature');
+  const authorizationHeader = getHeader(req, 'authorization');
+  const appyPayEnabled = config.paymentProviderCode === 'appy_pay' || config.paymentProviderFallbackCode === 'appy_pay';
   const providerCode = iziSignatureHeader
     ? 'izi_pay'
-    : genericSignatureHeader && config.paymentProviderCode === 'izi_pay' && config.paymentProviderFallbackCode === 'custom_http'
-      ? 'custom_http'
-      : config.paymentProviderCode || 'custom_http';
+    : authorizationHeader.startsWith('Basic ') && appyPayEnabled
+      ? 'appy_pay'
+      : genericSignatureHeader && config.paymentProviderCode === 'izi_pay' && config.paymentProviderFallbackCode === 'custom_http'
+        ? 'custom_http'
+        : config.paymentProviderCode || 'custom_http';
   const secret = getWebhookSecretForProvider(providerCode);
-  if (!secret) {
+  const appyPayCredentialsConfigured = Boolean(config.appyPayWebhookUsername && config.appyPayWebhookPassword);
+  if (providerCode === 'appy_pay' ? !appyPayCredentialsConfigured : !secret) {
     res.status(503).json({
       received: false,
-      error: 'WEBHOOK_SECRET_NOT_CONFIGURED',
-      message: 'Configure a chave secreta de webhook do fornecedor activo nas definições seguras do servidor.',
+      error: 'WEBHOOK_AUTH_NOT_CONFIGURED',
+      message: 'Configure a autenticação de webhook do fornecedor activo nas definições seguras do servidor.',
     });
     return;
   }
@@ -222,9 +238,11 @@ export async function handlePaymentWebhook(
   const timestamp = getHeader(req, 'x-webhook-timestamp');
   const iziSignature = iziSignatureHeader;
   const signature = genericSignatureHeader;
-  const authenticated = providerCode === 'izi_pay'
-    ? verifyIziPayWebhook(secret, rawBody, iziSignature)
-    : verifySignedWebhook(secret, rawBody, timestamp, signature);
+  const authenticated = providerCode === 'appy_pay'
+    ? verifyAppyPayWebhook(config.appyPayWebhookUsername, config.appyPayWebhookPassword, authorizationHeader)
+    : providerCode === 'izi_pay'
+      ? verifyIziPayWebhook(secret, rawBody, iziSignature)
+      : verifySignedWebhook(secret, rawBody, timestamp, signature);
 
   if (!authenticated) {
     await appendServerSystemLog(
