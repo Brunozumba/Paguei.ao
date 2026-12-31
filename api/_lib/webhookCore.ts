@@ -179,9 +179,11 @@ export async function handlePaymentWebhook(
 ): Promise<void> {
   if (req.method === 'GET') {
     const config = getEnvConfig();
-    const secretConfigured = config.paymentProviderCode === 'appy_pay'
-      ? Boolean(config.appyPayWebhookUsername && config.appyPayWebhookPassword)
-      : Boolean(getWebhookSecret());
+    const secretConfigured = [config.paymentProviderCode, config.paymentProviderFallbackCode].some((code) =>
+      code === 'appy_pay'
+        ? Boolean(config.appyPayWebhookUsername && config.appyPayWebhookPassword)
+        : Boolean(getWebhookSecretForProvider(code)),
+    );
     res.status(200).json({
       ok: true,
       service: serviceName,
@@ -190,7 +192,7 @@ export async function handlePaymentWebhook(
       secretConfigured,
       databaseConfigured: isNeonConfigured(),
       storageMode: getStorageMode(),
-      events: ['webhook.test', 'payment.confirmed', 'invoice.created', 'payment.failed'],
+      events: ['webhook.test', 'payment.confirmed', 'payment.failed', 'payment.pending'],
     });
     return;
   }
