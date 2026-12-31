@@ -105,6 +105,7 @@ import { MerchantDeveloperHub } from './MerchantDeveloperHub';
 import { ProfileNotificationsStrip } from './PlatformAnnouncementsOverlay';
 import { SuccessConfetti } from './SuccessConfetti';
 import { WebhookSettingsManager } from './WebhookSettingsManager';
+import { ApiGradeConnectPanel } from './ApiGradeConnectPanel';
 
 type WorkspacePage =
   | 'inicio'
@@ -327,7 +328,7 @@ export function MerchantWorkspace({
   const [checkingChargeStatus, setCheckingChargeStatus] = useState(false);
 
   // Page: Ligar ao Meu Site (sub-tab between site button/keys and automatic alerts)
-  const [siteSubTab, setSiteSubTab] = useState<'site' | 'avisos'>('site');
+  const [siteSubTab, setSiteSubTab] = useState<'site' | 'avisos' | 'apigrade'>('site');
 
   // Page: Ajuda 24h
   const [ticketSubject, setTicketSubject] = useState('');
@@ -2545,6 +2546,17 @@ export function MerchantWorkspace({
                   >
                     Embed Rápido &amp; Avisos ({webhooks.length})
                   </button>
+                  <button
+                    type="button"
+                    onClick={() => setSiteSubTab('apigrade')}
+                    className={`px-4 py-2 rounded-lg text-xs font-bold cursor-pointer transition-colors ${
+                      siteSubTab === 'apigrade'
+                        ? 'bg-[#0A0A0C] dark:bg-[#FF5A1F] text-white dark:text-[#0A0A0C]'
+                        : 'text-slate-600 dark:text-slate-300'
+                    }`}
+                  >
+                    ApiGrade Connect
+                  </button>
                 </div>
 
                 {siteSubTab === 'site' ? (
@@ -2554,6 +2566,8 @@ export function MerchantWorkspace({
                     onOpenPublicDocs={onOpenPublicDocs}
                     onNotify={(msg) => onNotify(msg, undefined, 'success')}
                   />
+                ) : siteSubTab === 'apigrade' ? (
+                  <ApiGradeConnectPanel onNotify={onNotify} />
                 ) : (
                   <div className="space-y-6">
                     <MerchantDeveloperHub

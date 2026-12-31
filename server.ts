@@ -27,6 +27,7 @@ import {
   handleOAuthRoute,
   handleV1Route,
 } from './src/server/router/v1Router.ts';
+import { handleApiGradeInboundEvent } from './src/server/services/apiGradeConnectService.ts';
 import betterAuthHandler from './api/auth.ts';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -115,6 +116,25 @@ async function startServer() {
       { method: req.method, headers: req.headers, rawBody },
       res,
     );
+  });
+
+  // Raw-body HMAC-verified inbound receiver for PAGUEI! Connect (ApiGrade)
+  app.post('/api/v1/apigrade/events/inbound', rawWebhookMiddleware, (req, res) => {
+    const rawBody = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
+    const ts = typeof req.headers['x-apigrade-timestamp'] === 'string' ? req.headers['x-apigrade-timestamp'] : undefined;
+    const sig = typeof req.headers['x-apigrade-signature'] === 'string' ? req.headers['x-apigrade-signature'] : undefined;
+    const eventId = typeof req.headers['x-apigrade-event-id'] === 'string' ? req.headers['x-apigrade-event-id'] : undefined;
+    const ip = (req.headers['x-forwarded-for']?.toString().split(',')[0] || req.socket.remoteAddress || '').trim();
+    void handleApiGradeInboundEvent({ rawBody, timestamp: ts, signature: sig, eventIdHeader: eventId, ipAddress: ip })
+      .then((result) => {
+        res.status(200).json({ ok: true, data: result });
+      })
+      .catch((err) => {
+        const status = err && typeof err.status === 'number' ? err.status : 400;
+        const code = err && typeof err.code === 'string' ? err.code : 'INBOUND_EVENT_ERROR';
+        const message = err instanceof Error ? err.message : 'Evento rejeitado.';
+        res.status(status).json({ ok: false, error: { code, message } });
+      });
   });
 
   // ---------------------------------------------------------------------------

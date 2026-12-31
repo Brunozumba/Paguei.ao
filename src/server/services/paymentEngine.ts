@@ -20,6 +20,7 @@ import { recordAuditLog } from './auditService.ts';
 import { sendPaymentConfirmedEmail } from './emailService.ts';
 import { getPaymentAdapterForEnvironment } from './paymentProviders.ts';
 import { emitMerchantWebhookEvent } from './webhookEngine.ts';
+import { queueApiGradeEvent } from './apiGradeConnectService.ts';
 
 const PLATFORM_FEE_PERCENT = 4;
 const PROVIDER_FEE_PERCENT = 2;
@@ -358,6 +359,26 @@ export async function createPayment(params: {
       payload: { payment_id: payment.id, reference, entity: payment.entityCode, atm_reference: payment.atmReferenceNumber },
     });
   }
+
+  // Non-blocking PAGUEI! Connect (ApiGrade) emission — never interrupts payment flows
+  const apiGradeStatusEvent =
+    payment.status === 'succeeded'
+      ? 'payment.succeeded'
+      : payment.status === 'failed'
+      ? 'payment.failed'
+      : 'payment.pending';
+  void queueApiGradeEvent({
+    merchantId: params.merchant.id,
+    eventType: 'payment.created',
+    resourceId: payment.id,
+    payload: { payment_id: payment.id, reference, amount_aoa: normalizedAmount, currency: 'AOA', status: payment.status, environment: params.environment },
+  }).catch(() => {});
+  void queueApiGradeEvent({
+    merchantId: params.merchant.id,
+    eventType: apiGradeStatusEvent,
+    resourceId: payment.id,
+    payload: { payment_id: payment.id, reference, amount_aoa: normalizedAmount, net_aoa: netAoa, currency: 'AOA', status: payment.status },
+  }).catch(() => {});
 
   await recordAuditLog({
     merchantId: params.merchant.id,
@@ -729,6 +750,21 @@ export async function reconcilePaymentFromProviderWebhook(params: {
       confirmed_source: 'provider_webhook',
     },
   });
+
+  // Non-blocking ApiGrade Connect emission from real persisted webhook confirmation
+  void queueApiGradeEvent({
+    merchantId: payment.merchantId,
+    eventType: params.status === 'succeeded' ? 'payment.succeeded' : 'payment.failed',
+    resourceId: payment.id,
+    payload: {
+      payment_id: payment.id,
+      reference: payment.reference,
+      amount_aoa: payment.amountAoa,
+      net_aoa: payment.netAoa,
+      currency: 'AOA',
+      confirmed_source: 'provider_webhook',
+    },
+  }).catch(() => {});
 
   if (params.status === 'succeeded') {
     const merchant = await repo.findMerchantById(payment.merchantId);

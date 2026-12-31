@@ -966,3 +966,198 @@ export const systemLogs = pgTable(
   (t) => [index('system_logs_created_idx').on(t.createdAt)],
 );
 
+// ============================================================================
+// PAGUEI! Connect — ApiGrade Native Integration Tables (45–51)
+// Zero plaintext secrets stored; sensitive credentials encrypted at rest.
+// ============================================================================
+
+// 45. apigrade_connections
+export const apigradeConnections = pgTable(
+  'apigrade_connections',
+  {
+    id: text('id').primaryKey(),
+    applicationId: text('application_id').notNull(),
+    organizationId: text('organization_id').notNull().default('default'),
+    environment: text('environment').notNull().default('production'),
+    baseUrl: text('base_url'),
+    protocolConfirmed: boolean('protocol_confirmed').notNull().default(false),
+    status: text('status').notNull().default('unconfigured'),
+    credentialPreview: text('credential_preview'),
+    credentialVersion: integer('credential_version').notNull().default(1),
+    credentialExpiresAt: timestamp('credential_expires_at', { withTimezone: true }),
+    credentialRevokedAt: timestamp('credential_revoked_at', { withTimezone: true }),
+    permissions: jsonb('permissions').$type<string[]>().notNull().default([]),
+    capabilities: jsonb('capabilities').$type<string[]>().notNull().default([]),
+    publishedEvents: jsonb('published_events').$type<string[]>().notNull().default([]),
+    lastSyncAt: timestamp('last_sync_at', { withTimezone: true }),
+    lastHeartbeatAt: timestamp('last_heartbeat_at', { withTimezone: true }),
+    lastLatencyMs: integer('last_latency_ms'),
+    lastErrorCode: text('last_error_code'),
+    lastErrorMessage: text('last_error_message'),
+    remoteConnectionId: text('remote_connection_id'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex('apigrade_connections_app_env_unique_idx').on(t.applicationId, t.environment)],
+);
+
+// 46. app_integrations
+export const appIntegrations = pgTable(
+  'app_integrations',
+  {
+    id: text('id').primaryKey(),
+    merchantId: text('merchant_id')
+      .notNull()
+      .references(() => merchants.id, { onDelete: 'cascade' }),
+    applicationId: text('application_id').notNull(),
+    connectionId: text('connection_id').references(() => apigradeConnections.id, {
+      onDelete: 'set null',
+    }),
+    name: text('name').notNull(),
+    description: text('description'),
+    providerSlug: text('provider_slug').notNull().default('custom'),
+    environment: text('environment').notNull().default('live'),
+    endpointUrl: text('endpoint_url').notNull(),
+    externalCredentialEncrypted: text('external_credential_encrypted'),
+    externalCredentialPreview: text('external_credential_preview'),
+    remoteIntegrationId: text('remote_integration_id'),
+    status: text('status').notNull().default('awaiting_connection'),
+    lastTestedAt: timestamp('last_tested_at', { withTimezone: true }),
+    lastTestOk: boolean('last_test_ok'),
+    lastTestLatencyMs: integer('last_test_latency_ms'),
+    lastErrorMessage: text('last_error_message'),
+    deletedAt: timestamp('deleted_at', { withTimezone: true }),
+    retentionUntil: timestamp('retention_until', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index('app_integrations_merchant_idx').on(t.merchantId, t.createdAt),
+    index('app_integrations_status_idx').on(t.status),
+  ],
+);
+
+// 47. integration_settings
+export const integrationSettings = pgTable('integration_settings', {
+  id: text('id').primaryKey(),
+  merchantId: text('merchant_id').references(() => merchants.id, { onDelete: 'cascade' }),
+  scope: text('scope').notNull().default('merchant'),
+  autoRetryEnabled: boolean('auto_retry_enabled').notNull().default(true),
+  maxRetries: integer('max_retries').notNull().default(5),
+  backoffBaseSeconds: integer('backoff_base_seconds').notNull().default(30),
+  retentionDays: integer('retention_days').notNull().default(90),
+  authorizedEndpoints: jsonb('authorized_endpoints').$type<string[]>().notNull().default([]),
+  updatedByUserId: text('updated_by_user_id'),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
+// 48. integration_event_subscriptions
+export const integrationEventSubscriptions = pgTable(
+  'integration_event_subscriptions',
+  {
+    id: text('id').primaryKey(),
+    integrationId: text('integration_id')
+      .notNull()
+      .references(() => appIntegrations.id, { onDelete: 'cascade' }),
+    merchantId: text('merchant_id')
+      .notNull()
+      .references(() => merchants.id, { onDelete: 'cascade' }),
+    eventType: text('event_type').notNull(),
+    enabled: boolean('enabled').notNull().default(true),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex('integration_event_subs_unique_idx').on(t.integrationId, t.eventType),
+    index('integration_event_subs_merchant_idx').on(t.merchantId, t.eventType),
+  ],
+);
+
+// 49. integration_delivery_status
+export const integrationDeliveryStatus = pgTable(
+  'integration_delivery_status',
+  {
+    id: text('id').primaryKey(),
+    eventId: text('event_id').notNull(),
+    idempotencyKey: text('idempotency_key').notNull(),
+    correlationId: text('correlation_id').notNull(),
+    direction: text('direction').notNull().default('outbound'),
+    merchantId: text('merchant_id').references(() => merchants.id, { onDelete: 'cascade' }),
+    integrationId: text('integration_id').references(() => appIntegrations.id, {
+      onDelete: 'set null',
+    }),
+    applicationId: text('application_id').notNull(),
+    eventType: text('event_type').notNull(),
+    eventVersion: text('event_version').notNull().default('1.0'),
+    payload: jsonb('payload').$type<Record<string, unknown>>().notNull().default({}),
+    status: text('status').notNull().default('pending'),
+    attempts: integer('attempts').notNull().default(0),
+    maxAttempts: integer('max_attempts').notNull().default(5),
+    nextRetryAt: timestamp('next_retry_at', { withTimezone: true }),
+    lastHttpStatus: integer('last_http_status'),
+    lastLatencyMs: integer('last_latency_ms'),
+    lastErrorCode: text('last_error_code'),
+    lastErrorMessage: text('last_error_message'),
+    deliveredAt: timestamp('delivered_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index('integration_delivery_merchant_idx').on(t.merchantId, t.createdAt),
+    index('integration_delivery_queue_idx').on(t.status, t.nextRetryAt),
+  ],
+);
+
+// 50. integration_audit_logs
+export const integrationAuditLogs = pgTable(
+  'integration_audit_logs',
+  {
+    id: text('id').primaryKey(),
+    merchantId: text('merchant_id').references(() => merchants.id, { onDelete: 'set null' }),
+    integrationId: text('integration_id').references(() => appIntegrations.id, {
+      onDelete: 'set null',
+    }),
+    connectionId: text('connection_id').references(() => apigradeConnections.id, {
+      onDelete: 'set null',
+    }),
+    actorUserId: text('actor_user_id'),
+    actorRole: text('actor_role').notNull().default('system'),
+    action: text('action').notNull(),
+    level: text('level').notNull().default('info'),
+    message: text('message').notNull(),
+    metadata: jsonb('metadata').$type<Record<string, unknown>>().notNull().default({}),
+    ipAddress: text('ip_address'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index('integration_audit_logs_created_idx').on(t.createdAt),
+    index('integration_audit_logs_merchant_idx').on(t.merchantId, t.createdAt),
+  ],
+);
+
+// 51. integration_sync_jobs
+export const integrationSyncJobs = pgTable(
+  'integration_sync_jobs',
+  {
+    id: text('id').primaryKey(),
+    connectionId: text('connection_id').references(() => apigradeConnections.id, {
+      onDelete: 'set null',
+    }),
+    jobType: text('job_type').notNull(),
+    idempotencyKey: text('idempotency_key').notNull(),
+    status: text('status').notNull().default('pending'),
+    triggeredByUserId: text('triggered_by_user_id'),
+    summary: text('summary'),
+    errorMessage: text('error_message'),
+    latencyMs: integer('latency_ms'),
+    startedAt: timestamp('started_at', { withTimezone: true }).notNull().defaultNow(),
+    finishedAt: timestamp('finished_at', { withTimezone: true }),
+  },
+  (t) => [
+    index('integration_sync_jobs_started_idx').on(t.startedAt),
+    uniqueIndex('integration_sync_jobs_idem_unique_idx').on(t.idempotencyKey),
+  ],
+);
+
+

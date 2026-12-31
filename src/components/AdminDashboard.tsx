@@ -99,6 +99,7 @@ import {
 import { AdminDatabaseModule } from './AdminDatabaseModule';
 import { AdminPlatformCoreModule } from './AdminPlatformCoreModule';
 import { AdminStressTestModule } from './AdminStressTestModule';
+import { AdminApiGradePanel } from './AdminApiGradePanel';
 import { ProfileNotificationsStrip } from './PlatformAnnouncementsOverlay';
 
 interface AdminDashboardProps {
@@ -1728,7 +1729,9 @@ export function AdminDashboard({
 
           {/* TAB 10: INTEGRATIONS */}
           {activeTab === 'integrations' && (
-            <div className="min-h-full grid grid-cols-1 lg:grid-cols-12 gap-4 pb-2">
+            <div className="space-y-5 pb-4">
+              <AdminApiGradePanel onNotify={onNotify} />
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
               <div className="lg:col-span-6 p-5 rounded-2xl bg-[#0A0A0C] border border-zinc-800 text-white flex flex-col justify-between gap-4 overflow-y-auto paguei-scroll">
                 <div className="space-y-3">
                   <div>
@@ -1831,6 +1834,7 @@ export function AdminDashboard({
                     </label>
                   ))}
                 </div>
+              </div>
               </div>
             </div>
           )}

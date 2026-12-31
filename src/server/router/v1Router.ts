@@ -119,6 +119,25 @@ import {
   listTransactions,
   refundPayment,
 } from '../services/paymentEngine.ts';
+import {
+  adminSetIntegrationStatus,
+  createMerchantApiGradeIntegration,
+  deleteMerchantApiGradeIntegration,
+  getAdminApiGradeOverview,
+  getIntegrationSettings,
+  getMerchantApiGradeStatus,
+  listMerchantApiGradeIntegrations,
+  listMerchantDeliveries,
+  processApiGradeRetryQueue,
+  registerOrSyncApiGradeConnection,
+  replayApiGradeDelivery,
+  revokeApiGradeCredentialState,
+  rotateApiGradeCredentialState,
+  runApiGradeHealthCheck,
+  testMerchantApiGradeIntegration,
+  updateIntegrationSettings,
+  updateMerchantApiGradeIntegration,
+} from '../services/apiGradeConnectService.ts';
 import { enforceRateLimit } from '../services/rateLimitService.ts';
 import {
   createWebhookEndpoint,
@@ -1945,9 +1964,257 @@ export async function handleV1Route(
         }
       }
 
+      if (sub1 === 'apigrade') {
+        if (sub2 === 'overview' && method === 'GET') {
+          sendOk(res, await getAdminApiGradeOverview());
+          return;
+        }
+        if (sub2 === 'connect' && method === 'POST') {
+          const idem = getHeader(req, 'idempotency-key');
+          sendOk(
+            res,
+            await registerOrSyncApiGradeConnection({
+              actorUserId: ctx.user!.id,
+              actorRole: ctx.user!.role,
+              ipAddress: ip,
+              idempotencyKey: idem,
+            }),
+          );
+          return;
+        }
+        if (sub2 === 'health-check' && method === 'POST') {
+          sendOk(
+            res,
+            await runApiGradeHealthCheck({
+              actorUserId: ctx.user!.id,
+              actorRole: ctx.user!.role,
+              ipAddress: ip,
+            }),
+          );
+          return;
+        }
+        if (sub2 === 'sync-catalog' && method === 'POST') {
+          const idem = getHeader(req, 'idempotency-key');
+          sendOk(
+            res,
+            await registerOrSyncApiGradeConnection({
+              actorUserId: ctx.user!.id,
+              actorRole: ctx.user!.role,
+              ipAddress: ip,
+              idempotencyKey: idem || `ag_cat_${Math.floor(Date.now() / 60_000)}`,
+            }),
+          );
+          return;
+        }
+        if (sub2 === 'credentials' && sub3 === 'rotate' && method === 'POST') {
+          sendOk(
+            res,
+            await rotateApiGradeCredentialState({
+              actorUserId: ctx.user!.id,
+              ipAddress: ip,
+            }),
+          );
+          return;
+        }
+        if (sub2 === 'credentials' && sub3 === 'revoke' && method === 'POST') {
+          sendOk(
+            res,
+            await revokeApiGradeCredentialState({
+              actorUserId: ctx.user!.id,
+              ipAddress: ip,
+            }),
+          );
+          return;
+        }
+        if (sub2 === 'integrations' && !sub3 && method === 'GET') {
+          const overview = await getAdminApiGradeOverview();
+          const q = (query.q || '').trim().toLowerCase();
+          const items = q
+            ? overview.integrations.filter(
+                (i) =>
+                  i.name.toLowerCase().includes(q) ||
+                  i.merchantId.toLowerCase().includes(q) ||
+                  i.providerSlug.toLowerCase().includes(q) ||
+                  i.endpointUrl.toLowerCase().includes(q),
+              )
+            : overview.integrations;
+          sendOk(res, { items, metrics: overview.metrics });
+          return;
+        }
+        if (sub2 === 'integrations' && sub3 && segments[4] === 'status' && method === 'PATCH') {
+          const body = parseBody(
+            z.object({ status: z.enum(['suspended', 'active', 'awaiting_connection']) }),
+            req.body,
+          );
+          sendOk(
+            res,
+            await adminSetIntegrationStatus({
+              integrationId: sub3,
+              status: body.status,
+              actorUserId: ctx.user!.id,
+              ipAddress: ip,
+            }),
+          );
+          return;
+        }
+        if (sub2 === 'deliveries' && !sub3 && method === 'GET') {
+          const overview = await getAdminApiGradeOverview();
+          const statusFilter = (query.status || '').trim();
+          const items = statusFilter
+            ? overview.deliveries.filter((d) => d.status === statusFilter)
+            : overview.deliveries;
+          sendOk(res, { items, metrics: overview.metrics });
+          return;
+        }
+        if (sub2 === 'deliveries' && sub3 && segments[4] === 'retry' && method === 'POST') {
+          sendOk(
+            res,
+            await replayApiGradeDelivery({
+              deliveryId: sub3,
+              actorUserId: ctx.user!.id,
+              ipAddress: ip,
+            }),
+          );
+          return;
+        }
+        if (sub2 === 'queue' && sub3 === 'process' && method === 'POST') {
+          sendOk(res, await processApiGradeRetryQueue());
+          return;
+        }
+        if (sub2 === 'audit-logs' && method === 'GET') {
+          const overview = await getAdminApiGradeOverview();
+          sendOk(res, { items: overview.auditLogs });
+          return;
+        }
+      }
+
       if (sub1 === 'audit-logs' && method === 'GET') {
         const logs = await listAuditLogs(undefined, 150);
         sendOk(res, { items: logs });
+        return;
+      }
+    }
+
+    // ========================================================================
+    // Merchant PAGUEI! Connect (ApiGrade) Routes: /api/v1/apigrade/*
+    // ========================================================================
+    if (resource === 'apigrade') {
+      const ctx = await resolveAuthContext(req, { requireMerchant: true });
+      const merchantId = ctx.merchant!.id;
+
+      if (sub1 === 'status' && method === 'GET') {
+        sendOk(res, await getMerchantApiGradeStatus(merchantId));
+        return;
+      }
+
+      if (sub1 === 'integrations' && !sub2 && method === 'GET') {
+        sendOk(res, { items: await listMerchantApiGradeIntegrations(merchantId) });
+        return;
+      }
+
+      if (sub1 === 'integrations' && !sub2 && method === 'POST') {
+        const input = parseBody(
+          z.object({
+            name: z.string().min(2).max(100),
+            description: z.string().max(300).optional(),
+            providerSlug: z.string().max(48).optional(),
+            environment: z.enum(['test', 'live']).optional(),
+            endpointUrl: z.string().url().max(500),
+            events: z.array(z.string()).min(1).max(25),
+            externalCredential: z.string().max(512).optional(),
+          }),
+          req.body,
+        );
+        const created = await createMerchantApiGradeIntegration({
+          merchantId,
+          actorUserId: ctx.user?.id,
+          ipAddress: ip,
+          ...input,
+        });
+        sendOk(res, created, 201);
+        return;
+      }
+
+      if (sub1 === 'integrations' && sub2 && !sub3 && method === 'PATCH') {
+        const input = parseBody(
+          z.object({
+            name: z.string().min(2).max(100).optional(),
+            description: z.string().max(300).optional(),
+            endpointUrl: z.string().url().max(500).optional(),
+            events: z.array(z.string()).min(1).max(25).optional(),
+            active: z.boolean().optional(),
+            externalCredential: z.string().max(512).optional(),
+          }),
+          req.body,
+        );
+        sendOk(
+          res,
+          await updateMerchantApiGradeIntegration({
+            merchantId,
+            integrationId: sub2,
+            actorUserId: ctx.user?.id,
+            patch: input,
+            ipAddress: ip,
+          }),
+        );
+        return;
+      }
+
+      if (sub1 === 'integrations' && sub2 && !sub3 && method === 'DELETE') {
+        sendOk(
+          res,
+          await deleteMerchantApiGradeIntegration({
+            merchantId,
+            integrationId: sub2,
+            actorUserId: ctx.user?.id,
+            ipAddress: ip,
+          }),
+        );
+        return;
+      }
+
+      if (sub1 === 'integrations' && sub2 && sub3 === 'test' && method === 'POST') {
+        sendOk(
+          res,
+          await testMerchantApiGradeIntegration({
+            merchantId,
+            integrationId: sub2,
+            actorUserId: ctx.user?.id,
+            ipAddress: ip,
+          }),
+        );
+        return;
+      }
+
+      if (sub1 === 'events' && !sub2 && method === 'GET') {
+        sendOk(res, { items: await listMerchantDeliveries(merchantId, 50) });
+        return;
+      }
+
+      if (sub1 === 'settings' && method === 'GET') {
+        sendOk(res, await getIntegrationSettings(merchantId));
+        return;
+      }
+
+      if (sub1 === 'settings' && method === 'PATCH') {
+        const input = parseBody(
+          z.object({
+            autoRetryEnabled: z.boolean().optional(),
+            maxRetries: z.number().int().min(1).max(10).optional(),
+            backoffBaseSeconds: z.number().int().min(5).max(600).optional(),
+            retentionDays: z.number().int().min(7).max(365).optional(),
+            authorizedEndpoints: z.array(z.string().url()).max(20).optional(),
+          }),
+          req.body,
+        );
+        sendOk(
+          res,
+          await updateIntegrationSettings({
+            merchantId,
+            actorUserId: ctx.user?.id,
+            patch: input,
+          }),
+        );
         return;
       }
     }
