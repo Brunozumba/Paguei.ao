@@ -320,6 +320,8 @@ export async function handlePaymentWebhook(
   const operationStatus = iziAccessKeyEvent
     ? 'Completed'
     : String(payload.operationStatus || responseStatus.code || responseStatus.status || payload.status || '').trim();
+  const rawAmount = payload.amount ?? payload.montantePago ?? responseStatus.amount;
+  const amountAoa = rawAmount === undefined || rawAmount === null ? undefined : Number(rawAmount);
   const externalReference = String(custom.pagueiReference || payload.externalReference || rawReference || merchantTransactionId).trim();
   const suppliedWebhookId = getHeader(req, 'x-webhook-id') || String(payload.eventId || payload.notificationId || payload.Id || '');
   const webhookId = suppliedWebhookId || crypto.createHash('sha256')
@@ -458,6 +460,7 @@ export async function handlePaymentWebhook(
         reference: externalReference || merchantTransactionId || undefined,
         providerTransactionId: transactionId || operationId || undefined,
         status: nextStatus === 'Liquidado' ? 'succeeded' : 'failed',
+        amountAoa: Number.isFinite(amountAoa) ? amountAoa : undefined,
         invoiceUrl,
         splitStatus,
       });
