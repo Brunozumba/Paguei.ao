@@ -4,7 +4,9 @@ import { getEnvConfig } from '../src/server/config/env.ts';
 import {
   HttpJsonPaymentProviderAdapter,
   IziPayProviderAdapter,
+  AppyPayProviderAdapter,
   clearIziPayTokenCacheForTests,
+  clearAppyPayTokenCacheForTests,
   createPaymentWithProviderFallback,
   type ProviderCreatePaymentInput,
 } from '../src/server/services/paymentProviders.ts';
@@ -359,4 +361,120 @@ test('provider fallback never retries another provider after an ambiguous timeou
       else process.env[name] = value;
     }
   }
+});
+
+function appyConfig(overrides: Record<string, unknown> = {}) {
+  return {
+    ...config(),
+    paymentProviderCode: 'appy_pay',
+    appyPayBaseUrl: 'https://gwy-api-tst.appypay.co.ao',
+    appyPayTokenUrl: 'https://login.microsoftonline.com/appypaydev.onmicrosoft.com/oauth2/token',
+    appyPayResourceId: 'sandbox-resource-id',
+    appyPayClientId: 'sandbox-client-id',
+    appyPayClientSecret: 'sandbox-client-secret',
+    appyPayGpoApiKey: 'sandbox-gpo-key',
+    appyPayRefApiKey: 'sandbox-ref-key',
+    appyPayWebhookUsername: 'webhook-user',
+    appyPayWebhookPassword: 'webhook-password',
+    ...overrides,
+  } as ReturnType<typeof getEnvConfig>;
+}
+
+test('AppyPay adapter obtains OAuth token and creates MCX charge using documented v2.0 contract', async () => {
+  clearAppyPayTokenCacheForTests();
+  const calls: Array<{ url: string; init?: RequestInit }> = [];
+  const fetcher: typeof fetch = async (url, init) => {
+    const target = String(url);
+    calls.push({ url: target, init });
+    if (target.includes('/oauth2/token')) {
+      return new Response(JSON.stringify({ access_token: 'appy-sandbox-token', expires_in: '3599' }), { status: 200 });
+    }
+    if (init?.method === 'GET') return new Response('', { status: 404 });
+    return new Response(JSON.stringify({
+      id: 'charge-id-1',
+      responseStatus: { successful: true, status: 'Success', code: 101, message: 'Accepted', source: 'GPO' },
+    }), { status: 200 });
+  };
+  const adapter = new AppyPayProviderAdapter(appyConfig(), fetcher);
+  const result = await adapter.createPayment(paymentInput);
+  assert.equal(calls.length, 3);
+  assert.equal(calls[0].url, 'https://login.microsoftonline.com/appypaydev.onmicrosoft.com/oauth2/token');
+  assert.match(String(calls[0].init?.body), /grant_type=client_credentials/);
+  assert.match(String(calls[0].init?.body), /resource=sandbox-resource-id/);
+  assert.equal(calls[1].url.includes('/v2.0/charges/'), true);
+  assert.equal(calls[2].url, 'https://gwy-api-tst.appypay.co.ao/v2.0/charges');
+  assert.equal((calls[2].init?.headers as Record<string, string>).Authorization, 'Bearer appy-sandbox-token');
+  const payload = JSON.parse(String(calls[2].init?.body));
+  assert.equal(payload.currency, 'AOA');
+  assert.equal(payload.paymentMethod, 'GPO_sandbox-gpo-key');
+  assert.equal(payload.paymentInfo.phoneNumber, '923456789');
+  assert.equal(payload.merchantTransactionId.length, 15);
+  assert.match(payload.merchantTransactionId, /^[A-F0-9]{15}$/);
+  assert.equal(result.providerCode, 'appy_pay');
+  assert.equal(result.status, 'pending');
+  assert.equal(result.providerTransactionId, payload.merchantTransactionId);
+  assert.equal(result.providerMetadata?.chargeId, 'charge-id-1');
+});
+
+test('AppyPay adapter creates a fixed bank reference and preserves the returned entity and reference', async () => {
+  clearAppyPayTokenCacheForTests();
+  let payload: Record<string, any> = {};
+  const fetcher: typeof fetch = async (url, init) => {
+    if (String(url).includes('/oauth2/token')) {
+      return new Response(JSON.stringify({ access_token: 'appy-ref-token', expires_in: 3600 }), { status: 200 });
+    }
+    if (init?.method === 'GET') return new Response('', { status: 404 });
+    payload = JSON.parse(String(init?.body));
+    return new Response(JSON.stringify({
+      id: 'reference-charge-id',
+      responseStatus: {
+        successful: true,
+        status: 'Success',
+        code: 101,
+        source: 'REF',
+        reference: { entity: '00348', referenceNumber: '123456789' },
+      },
+    }), { status: 200 });
+  };
+  const adapter = new AppyPayProviderAdapter(appyConfig(), fetcher);
+  const result = await adapter.createPayment({ ...paymentInput, methodCode: 'bank_reference' });
+  assert.equal(payload.paymentMethod, 'REF_sandbox-ref-key');
+  assert.equal(payload.paymentInfo.referenceNumber.length, 9);
+  assert.equal(payload.paymentInfo.dueDate.length > 0, true);
+  assert.equal(result.status, 'pending');
+  assert.equal(result.entityCode, '00348');
+  assert.equal(result.atmReferenceNumber, '123456789');
+});
+
+test('AppyPay preflight returns an existing charge instead of creating a duplicate', async () => {
+  clearAppyPayTokenCacheForTests();
+  let postCount = 0;
+  const fetcher: typeof fetch = async (url, init) => {
+    if (String(url).includes('/oauth2/token')) {
+      return new Response(JSON.stringify({ access_token: 'appy-existing-token', expires_in: 3600 }), { status: 200 });
+    }
+    if (init?.method === 'GET') {
+      return new Response(JSON.stringify({
+        id: 'existing-charge',
+        responseStatus: { successful: true, status: 'Success', code: 100 },
+      }), { status: 200 });
+    }
+    postCount++;
+    return new Response('{}', { status: 201 });
+  };
+  const adapter = new AppyPayProviderAdapter(appyConfig(), fetcher);
+  const result = await adapter.createPayment(paymentInput);
+  assert.equal(result.status, 'succeeded');
+  assert.equal(postCount, 0);
+});
+
+test('AppyPay callback Basic authentication validates configured credentials', async () => {
+  const crypto = await import('node:crypto');
+  const { verifyAppyPayWebhook } = await import('../api/_lib/webhookCore.ts');
+  const authorization = `Basic ${Buffer.from('webhook-user:webhook-password').toString('base64')}`;
+  assert.equal(verifyAppyPayWebhook('webhook-user', 'webhook-password', authorization), true);
+  assert.equal(verifyAppyPayWebhook('wrong-user', 'webhook-password', authorization), false);
+  assert.equal(verifyAppyPayWebhook('webhook-user', 'wrong-password', authorization), false);
+  assert.equal(verifyAppyPayWebhook('webhook-user', 'webhook-password', 'Bearer token'), false);
+  void crypto;
 });
