@@ -1,4 +1,4 @@
-import { and, desc, eq, sql } from 'drizzle-orm';
+import { and, desc, eq, or, sql } from 'drizzle-orm';
 import { getDb } from '../db/client.ts';
 import * as schema from '../db/schema.ts';
 import { formatAngolaDateTime, generateId, sha256Hex } from '../lib/crypto.ts';
@@ -224,6 +224,7 @@ export async function createPayment(params: {
     metadata: {
       ...(params.metadata ?? {}),
       splitConfirmedByProvider: providerRes.splitConfirmedByProvider,
+      ...(providerRes.providerMetadata ? { provider: providerRes.providerMetadata } : {}),
     },
     createdAt: now,
     updatedAt: now,
@@ -651,7 +652,12 @@ export async function reconcilePaymentFromProviderWebhook(params: {
       const rows = await db
         .select()
         .from(schema.payments)
-        .where(eq(schema.payments.providerTransactionId, params.providerTransactionId))
+        .where(or(
+          eq(schema.payments.providerTransactionId, params.providerTransactionId),
+          sql`${schema.payments.metadata}->'provider'->>'providerId' = ${params.providerTransactionId}`,
+          sql`${schema.payments.metadata}->'provider'->>'id' = ${params.providerTransactionId}`,
+          sql`${schema.payments.metadata}->'provider'->>'internalId' = ${params.providerTransactionId}`,
+        ))
         .limit(1);
       payment = rows[0];
     }
@@ -659,7 +665,12 @@ export async function reconcilePaymentFromProviderWebhook(params: {
     for (const p of getMemoryStore().payments.values()) {
       if (
         (params.reference && p.reference === params.reference) ||
-        (params.providerTransactionId && p.providerTransactionId === params.providerTransactionId)
+        (params.providerTransactionId && (
+          p.providerTransactionId === params.providerTransactionId ||
+          String((p.metadata?.provider as Record<string, unknown> | undefined)?.providerId || '') === params.providerTransactionId ||
+          String((p.metadata?.provider as Record<string, unknown> | undefined)?.id || '') === params.providerTransactionId ||
+          String((p.metadata?.provider as Record<string, unknown> | undefined)?.internalId || '') === params.providerTransactionId
+        ))
       ) {
         payment = p;
         break;
