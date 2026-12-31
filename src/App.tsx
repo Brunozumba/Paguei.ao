@@ -1194,7 +1194,7 @@ export default function App() {
           staff={adminStaff}
           logs={systemLogs}
           pageViews={pageViews}
-          onCreateMerchant={(p) => void handleCreateMerchant(p)}
+          onCreateMerchant={handleCreateMerchant}
           onUpdateMerchant={(u) => void handleUpdateMerchant(u)}
           onUpdateMerchantStatus={(id, st, reason) => void handleUpdateMerchantStatus(id, st, reason)}
           onDeleteMerchant={(id) => void handleDeleteMerchant(id)}
