@@ -33,7 +33,7 @@ import {
   persistLivePaymentToNeon,
   resolveMerchantPayoutContext,
 } from '../api/_lib/paymentCore.ts';
-import { handlePaymentWebhook, mapMoMenuPaymentStatus, verifySignedWebhook } from '../api/_lib/webhookCore.ts';
+import { handlePaymentWebhook, mapProviderPaymentStatus, verifySignedWebhook } from '../api/_lib/webhookCore.ts';
 import { createPgPoolConfig } from '../src/server/db/client.ts';
 import { getEnvConfig } from '../src/server/config/env.ts';
 import { initiateExpressPayment } from '../src/services/paymentGateway.ts';
@@ -1509,16 +1509,16 @@ test('Webhook HMAC accepts only the provider timestamp plus exact raw body signa
 });
 
 test('MoMenu operationStatus 1, 3, 4 and 5 map to paid or failed, never refunded', () => {
-  assert.deepEqual(mapMoMenuPaymentStatus('', '1'), { status: 'Liquidado', event: 'payment.confirmed' });
+  assert.deepEqual(mapProviderPaymentStatus('', '1'), { status: 'Liquidado', event: 'payment.confirmed' });
   for (const code of ['3', '4', '5']) {
-    const mapped = mapMoMenuPaymentStatus('', code);
+    const mapped = mapProviderPaymentStatus('', code);
     assert.equal(mapped.status, 'Falhado', `operationStatus ${code} should be failed`);
     assert.notEqual(mapped.status, 'Estornado');
     assert.notEqual(mapped.status, 'Refunded');
   }
-  assert.deepEqual(mapMoMenuPaymentStatus('invoice.created', ''), { status: null, event: 'invoice.created' });
-  assert.equal(mapMoMenuPaymentStatus('payment.confirmed', '3').status, 'Falhado');
-  assert.equal(mapMoMenuPaymentStatus('payment.failed', '1').status, 'Liquidado');
+  assert.deepEqual(mapProviderPaymentStatus('invoice.created', ''), { status: null, event: 'invoice.created' });
+  assert.equal(mapProviderPaymentStatus('payment.confirmed', '3').status, 'Falhado');
+  assert.equal(mapProviderPaymentStatus('payment.failed', '1').status, 'Liquidado');
 });
 
 test('PostgreSQL remote pool config verifies TLS and strips ssl weakening query parameters', () => {
