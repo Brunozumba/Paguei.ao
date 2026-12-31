@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   ArrowRight,
@@ -15,6 +15,7 @@ import {
   checkPaymentStatus,
   computeSplitAmounts,
   createBankReferencePayment,
+  generateIdempotencyKey,
   initiateExpressPayment,
   MIN_CHARGE_AMOUNT_AOA,
   type GatewayPaymentResult,
@@ -165,6 +166,7 @@ export function EmbeddedCheckoutView({
   const [checkingStatus, setCheckingStatus] = useState(false);
   const [statusFeedback, setStatusFeedback] = useState('');
   const [copiedField, setCopiedField] = useState<string | null>(null);
+  const paymentAttempt = useRef<{ fingerprint: string; idempotencyKey: string } | null>(null);
 
   const isDarkCard = theme === 'black';
   const palette = ACCENT_STYLES[accentColor] ?? ACCENT_STYLES.orange;
@@ -194,7 +196,7 @@ export function EmbeddedCheckoutView({
     setCheckingStatus(true);
     setStatusFeedback('');
     try {
-      const check = await checkPaymentStatus(result.transactionId, result.externalReference);
+      const check = await checkPaymentStatus(result.transactionId, result.externalReference, publicCheckoutToken, paymentLinkSlug);
       if (check.status === 'paid') {
         setResult((prev) =>
           prev
@@ -240,8 +242,13 @@ export function EmbeddedCheckoutView({
     setLoading(true);
     try {
       const paymentMethod: 'mcx' | 'reference' = method === 'reference' ? 'reference' : 'mcx';
+      const requestFingerprint = JSON.stringify({ amount: baseAmount, method: paymentMethod, phone, customerName, productName, publicCheckoutToken, paymentLinkSlug });
+      if (!paymentAttempt.current || paymentAttempt.current.fingerprint !== requestFingerprint) {
+        paymentAttempt.current = { fingerprint: requestFingerprint, idempotencyKey: generateIdempotencyKey('checkout') };
+      }
       const request = {
         amount: baseAmount,
+        idempotencyKey: paymentAttempt.current.idempotencyKey,
         phoneNumber: phone,
         productName: productName || 'Pagamento Online',
         customerName: customerName.trim() || 'Cliente',
