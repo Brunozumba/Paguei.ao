@@ -616,7 +616,7 @@ function createAdapterForCode(
       });
     }
     if (code === 'appy_pay' && config.appyPaySandboxClientId && config.appyPaySandboxClientSecret &&
-        config.appyPaySandboxGpoApiKey && config.appyPaySandboxRefApiKey) {
+        (config.appyPaySandboxGpoApiKey || config.appyPaySandboxRefApiKey)) {
       return new AppyPayProviderAdapter({
         ...config,
         isProd: false,
@@ -691,7 +691,7 @@ function isProviderConfigured(code: string, config = getEnvConfig()): boolean {
     try {
       return Boolean(
         config.appyPayTokenUrl && config.appyPayResourceId && config.appyPayClientId &&
-        config.appyPayClientSecret && config.appyPayGpoApiKey && config.appyPayRefApiKey &&
+        config.appyPayClientSecret && (config.appyPayGpoApiKey || config.appyPayRefApiKey) &&
         config.appyPayWebhookUsername && config.appyPayWebhookPassword &&
         new URL(config.appyPayBaseUrl).protocol === 'https:',
       );
