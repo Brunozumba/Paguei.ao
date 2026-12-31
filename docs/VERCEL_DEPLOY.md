@@ -1,37 +1,45 @@
-# Guia de Deploy — Vercel + GitHub (PAGUEI!)
+# Deploy — Paguei! + GitHub + Vercel + Neon
 
-## 1. Estrutura de Funções Serverless (Dentro do Limite Vercel)
-O backend próprio do PAGUEI! está consolidado em **8 Serverless Functions** (compatível com o plano Hobby de até 12 funções):
+## Configuração mínima
 
-- `api/health.ts` → `GET /api/health`
-- `api/v1.ts` (via rewrite `/api/v1/:path* → /api/v1?__route=:path*`) → Toda a API REST `/api/v1/*` (auth, users, developer/keys, payments, checkouts, payment-links, transactions, webhooks, webhook-events, integrations, admin, charges)
-- `api/oauth/[action].ts` → Paguei! Connect OAuth 2.0 + PKCE (`/oauth/authorize`, `/oauth/token`, `/oauth/revoke`, `/oauth/introspect`, `/oauth/userinfo`)
-- `api/payments/webhook.ts` → Receptor assinado HMAC-SHA256 com raw body (`/api/payments/webhook` e `/api/momenu/webhook`)
-- `api/payments/[action].ts` → Rotas de checkout directo (`/api/payments/mcx`, `/api/payments/reference`, `/api/payments/status`, `/api/payments/health`)
-- `api/mcp.ts` → Camada MCP autenticada por comerciante (`/api/mcp`)
-- `api/db/[action].ts` → Ponte de transição/inspecção
-- `api/admin/stress-test.ts` → Teste de stress de webhooks e pagamentos
+A aplicação foi preparada para exigir apenas **uma variável de ambiente obrigatória** no servidor:
 
-## 2. Variáveis de Ambiente na Vercel
-Configure separadamente em **Development**, **Preview** e **Production** (Project Settings → Environment Variables):
+| Variável | Obrigatória | Finalidade |
+|---|---:|---|
+| `DATABASE_URL` | Sim | Ligação PostgreSQL ao Neon. |
+| `DIRECT_URL` | Não | Ligação directa para migrations; se omitida, usa `DATABASE_URL`. |
+| `SESSION_SECRET` | Não | Chave mestra persistente opcional. Se omitida, as chaves internas são derivadas de `DATABASE_URL`. |
 
-| Variável | Onde Obter | Obrigatória |
-|---|---|---|
-| `DATABASE_URL` | Neon Console → Pooled connection string | Sim (Produção) |
-| `DIRECT_URL` | Neon Console → Direct connection string | Sim (Migrations) |
-| `APP_URL` | URL público da app (ex.: `https://paguei.ao` ou `https://pagueiao.vercel.app`) | Sim |
-| `API_BASE_URL` | URL base da API (ex.: `https://paguei.ao/api/v1`) | Sim |
-| `SESSION_SECRET` | `openssl rand -hex 32` | Sim |
-| `API_KEY_PEPPER` | `openssl rand -hex 32` | Sim |
-| `ENCRYPTION_KEY` | `openssl rand -hex 32` (32 bytes / 64 hex chars para AES-256-GCM) | Sim |
-| `OAUTH_TOKEN_SECRET` | `openssl rand -hex 32` | Sim |
-| `WEBHOOK_SIGNING_SECRET` | `openssl rand -hex 32` | Sim |
-| `MOMENU_API_KEY` | Painel MoMenu → API Keys (Produção) | Sim (Pagamentos reais) |
-| `MOMENU_API_BASE_URL` | `https://api.momenu.online` | Sim |
-| `MOMENU_WEBHOOK_SECRET` | Painel MoMenu → Webhooks | Sim (Webhooks reais) |
+As chaves internas de API, encriptação, OAuth e assinatura de webhooks Paguei são derivadas no backend. Não é necessário criar manualmente `API_KEY_PEPPER`, `ENCRYPTION_KEY`, `OAUTH_TOKEN_SECRET` ou `WEBHOOK_SIGNING_SECRET`.
 
-## 3. Verificação Pós-Deploy
-1. `GET https://<seu-dominio>/api/health` → verificar `ok: true` e `database: "connected"`.
-2. Abrir `/developers` e `/developers/docs/quickstart` sem login para confirmar documentação pública.
-3. Criar conta nova → confirmar e-mail → verificar criação automática de `pk_test_...` e `sk_test_...`.
-4. Testar criação de pagamento em Sandbox (`sk_test_...`) e confirmar resposta HTTP `201`.
+**Importante:** `DATABASE_URL`, `DIRECT_URL` e qualquer segredo devem existir apenas nas variáveis de ambiente do servidor. Nunca usar prefixo `VITE_`, gravar no GitHub, incluir no frontend ou expor em logs.
+
+## Neon
+
+1. Ligar o projecto Neon ao projecto de deploy.
+2. Configurar `DATABASE_URL` com a connection string Neon. Preferir o host pooled para runtime.
+3. Se disponível, configurar `DIRECT_URL` com a connection string directa para operações de migration.
+4. As migrations SQL idempotentes estão em `drizzle/`. O arranque do servidor verifica o ledger `_paguei_migrations` e aplica apenas as migrations em falta.
+5. O script `npm run db:migrate` também pode ser usado em CI/CD com `DIRECT_URL` ou `DATABASE_URL`.
+
+## Vercel
+
+O projecto deve estar ligado ao repositório GitHub `Brunozumba/Paguei.ao`, com Root Directory na raiz e framework Vite/Node conforme a configuração existente. Adicionar `DATABASE_URL` a Production, Preview e Development. A variável `DIRECT_URL` é opcional.
+
+Depois de alterar variáveis de ambiente, criar um novo deployment para as alterações entrarem em vigor.
+
+## Integrações externas (opcionais)
+
+- **MoMenu:** `MOMENU_API_KEY` e `MOMENU_WEBHOOK_SECRET` são necessários apenas para pagamentos reais e validação dos webhooks do fornecedor. Não podem ser inventados nem derivados da base de dados.
+- **Resend:** `RESEND_API_KEY` só é necessária para envio de e-mails através desse fornecedor.
+- **ApiGrade:** variáveis `APIGRADE_*` só são necessárias quando a ligação Paguei–ApiGrade for activada e as credenciais oficiais estiverem disponíveis.
+
+A aplicação deve continuar a funcionar com Neon e Sandbox mesmo sem estas integrações externas.
+
+## Verificação após deploy
+
+1. `GET /api/health` — confirmar ligação real à base de dados.
+2. `GET /api/db/health` autenticado — confirmar schema e tabelas.
+3. Confirmar que `storageMode` é `neon-postgres`, nunca `memory-dev` em produção.
+4. Testar registo, sessão, perfil e persistência após refresh.
+5. Testar pagamentos apenas em Sandbox. Não efectuar cobranças reais sem autorização explícita.
