@@ -611,11 +611,27 @@ function createAdapterForCode(
         iziPayWebhookSecret: config.iziPaySandboxWebhookSecret,
       });
     }
+    if (code === 'appy_pay' && config.appyPaySandboxClientId && config.appyPaySandboxClientSecret &&
+        config.appyPaySandboxGpoApiKey && config.appyPaySandboxRefApiKey) {
+      return new AppyPayProviderAdapter({
+        ...config,
+        isProd: false,
+        appyPayBaseUrl: config.appyPaySandboxBaseUrl,
+        appyPayTokenUrl: config.appyPaySandboxTokenUrl,
+        appyPayResourceId: config.appyPaySandboxResourceId,
+        appyPayClientId: config.appyPaySandboxClientId,
+        appyPayClientSecret: config.appyPaySandboxClientSecret,
+        appyPayGpoApiKey: config.appyPaySandboxGpoApiKey,
+        appyPayRefApiKey: config.appyPaySandboxRefApiKey,
+        appyPayWebhookUsername: config.appyPaySandboxWebhookUsername,
+        appyPayWebhookPassword: config.appyPaySandboxWebhookPassword,
+      });
+    }
     return new SandboxProviderAdapter();
   }
-  return code === 'izi_pay'
-    ? new IziPayProviderAdapter(config)
-    : new HttpJsonPaymentProviderAdapter(config);
+  if (code === 'izi_pay') return new IziPayProviderAdapter(config);
+  if (code === 'appy_pay') return new AppyPayProviderAdapter(config);
+  return new HttpJsonPaymentProviderAdapter(config);
 }
 
 export function getPaymentAdapterForEnvironment(environment: 'test' | 'live'): PaymentProviderAdapter {
@@ -632,7 +648,7 @@ export function getPaymentAdaptersForEnvironment(environment: 'test' | 'live'): 
   if (environment === 'test') return [createAdapterForCode(config.paymentProviderCode || 'custom_http', 'test', config)];
   const codes = [config.paymentProviderCode || 'custom_http', config.paymentProviderFallbackCode]
     .filter((value, index, values) => Boolean(value) && values.indexOf(value) === index)
-    .filter((value) => value === 'izi_pay' || value === 'custom_http');
+    .filter((value) => value === 'izi_pay' || value === 'appy_pay' || value === 'custom_http');
   return (codes.length ? codes : ['custom_http']).map((code) => createAdapterForCode(code, 'live', config));
 }
 
@@ -664,6 +680,16 @@ function isProviderConfigured(code: string, config = getEnvConfig()): boolean {
       return Boolean(
         config.iziPayClientId && config.iziPayClientSecret && config.iziPayWebhookSecret &&
         new URL(config.iziPayBaseUrl).protocol === 'https:',
+      );
+    } catch { return false; }
+  }
+  if (code === 'appy_pay') {
+    try {
+      return Boolean(
+        config.appyPayTokenUrl && config.appyPayResourceId && config.appyPayClientId &&
+        config.appyPayClientSecret && config.appyPayGpoApiKey && config.appyPayRefApiKey &&
+        config.appyPayWebhookUsername && config.appyPayWebhookPassword &&
+        new URL(config.appyPayBaseUrl).protocol === 'https:',
       );
     } catch { return false; }
   }
