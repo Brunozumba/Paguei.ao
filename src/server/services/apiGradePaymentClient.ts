@@ -140,7 +140,7 @@ export async function probeApiGradePaymentGateway(
     const { response, body } = await apiGradeRequest({
       path: '/api/v1/payments/health', method: 'GET', environment, fetcher,
     });
-    const health = body as ApiGradePaymentHealth;
+    const health = body as unknown as ApiGradePaymentHealth;
     return {
       ...health,
       ok: response.ok && health.ok === true,
