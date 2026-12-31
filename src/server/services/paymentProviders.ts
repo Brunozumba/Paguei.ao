@@ -202,11 +202,11 @@ export class HttpJsonPaymentProviderAdapter implements PaymentProviderAdapter {
     }
   }
 
-  async cancelPayment(): Promise<{ ok: boolean; message: string }> {
+  async cancelPayment(_providerTransactionId: string): Promise<{ ok: boolean; message: string }> {
     return { ok: false, message: 'O cancelamento automático não está disponível neste adaptador. Consulte o fornecedor.' };
   }
 
-  async refundPayment(): Promise<ProviderRefundResult> {
+  async refundPayment(_providerTransactionId: string, _amountAoa: number, _reason?: string): Promise<ProviderRefundResult> {
     return { ok: false, supported: false, status: 'failed', message: 'O reembolso automático não está disponível neste adaptador.' };
   }
 }
