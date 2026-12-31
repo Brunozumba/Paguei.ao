@@ -14,9 +14,6 @@ function deriveScopedSecret(purpose: string, fallback: string): string {
     process.env.SESSION_SECRET ||
     process.env.DATABASE_URL ||
     process.env.POSTGRES_URL ||
-    process.env.MOMENU_API_KEY_WEBHOOK_SECRET ||
-    process.env.MOMENU_WEBHOOK_SECRET ||
-    process.env.PAYMENT_WEBHOOK_SECRET ||
     ''
   ).trim();
 
@@ -95,20 +92,6 @@ export function getEnvConfig() {
     webhookSigningSecret:
       (process.env.WEBHOOK_SIGNING_SECRET || process.env.PAGUEI_WEBHOOK_SECRET || '').trim() ||
       deriveScopedSecret('webhook', ephemeralFallbackSecrets.webhook),
-    momenuApiKey: (process.env.MOMENU_API_KEY || process.env.PAYMENT_GATEWAY_API_KEY || '').trim(),
-    momenuApiBaseUrl: (
-      process.env.MOMENU_API_BASE_URL ||
-      process.env.MOMENU_BASE_URL ||
-      'https://api.momenu.online'
-    )
-      .trim()
-      .replace(/\/+$/, ''),
-    momenuWebhookSecret: (
-      process.env.MOMENU_API_KEY_WEBHOOK_SECRET ||
-      process.env.MOMENU_WEBHOOK_SECRET ||
-      process.env.PAYMENT_WEBHOOK_SECRET ||
-      ''
-    ).trim(),
     resendApiKey: (process.env.RESEND_API_KEY || '').trim(),
     resendFromEmail: (
       process.env.RESEND_FROM_EMAIL || 'PAGUEI! <onboarding@resend.dev>'
