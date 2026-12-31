@@ -453,19 +453,27 @@ export async function createPaymentWithProviderFallback(
   };
 }
 
-export function isLivePaymentProviderConfigured(): boolean {
-  const config = getEnvConfig();
-  if (config.paymentProviderCode === 'izi_pay') {
-    try { return Boolean(config.iziPayClientId && config.iziPayClientSecret && config.iziPayWebhookSecret && new URL(config.iziPayBaseUrl).protocol === 'https:'); }
-    catch { return false; }
+function isProviderConfigured(code: string, config = getEnvConfig()): boolean {
+  if (code === 'izi_pay') {
+    try {
+      return Boolean(
+        config.iziPayClientId && config.iziPayClientSecret && config.iziPayWebhookSecret &&
+        new URL(config.iziPayBaseUrl).protocol === 'https:',
+      );
+    } catch { return false; }
   }
-  if (!config.paymentProviderApiKey || !config.paymentProviderBaseUrl || !config.paymentProviderCreatePath || !config.paymentProviderStatusPath || !config.paymentProviderWebhookSecret) {
-    return false;
-  }
+  if (code !== 'custom_http') return false;
+  if (!config.paymentProviderApiKey || !config.paymentProviderBaseUrl ||
+      !config.paymentProviderCreatePath || !config.paymentProviderStatusPath ||
+      !config.paymentProviderWebhookSecret) return false;
   try {
     const url = new URL(config.paymentProviderBaseUrl);
     return config.isProd ? url.protocol === 'https:' : ['https:', 'http:'].includes(url.protocol);
-  } catch {
-    return false;
-  }
+  } catch { return false; }
+}
+
+export function isLivePaymentProviderConfigured(): boolean {
+  const config = getEnvConfig();
+  const codes = [config.paymentProviderCode || 'custom_http', config.paymentProviderFallbackCode];
+  return codes.some((code) => Boolean(code) && isProviderConfigured(code, config));
 }
