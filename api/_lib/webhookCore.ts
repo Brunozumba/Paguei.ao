@@ -199,7 +199,9 @@ export async function handlePaymentWebhook(
     const secretConfigured = [config.paymentProviderCode, config.paymentProviderFallbackCode].some((code) =>
       code === 'appy_pay'
         ? Boolean(config.appyPayWebhookUsername && config.appyPayWebhookPassword)
-        : Boolean(getWebhookSecretForProvider(code)),
+        : code === 'izi_pay'
+          ? Boolean(config.iziPayWebhookSecret || config.iziPayWebhookAccessKey)
+          : Boolean(getWebhookSecretForProvider(code)),
     );
     res.status(200).json(webhookSuccessBody(config.paymentProviderCode || 'custom_http', {
       ok: true,
