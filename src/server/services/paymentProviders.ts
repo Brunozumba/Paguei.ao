@@ -389,10 +389,13 @@ export class IziPayProviderAdapter implements PaymentProviderAdapter {
   }
 }
 
-export function getPaymentAdapterForEnvironment(environment: 'test' | 'live'): PaymentProviderAdapter {
-  const config = getEnvConfig();
+function createAdapterForCode(
+  code: string,
+  environment: 'test' | 'live',
+  config = getEnvConfig(),
+): PaymentProviderAdapter {
   if (environment === 'test') {
-    if (config.paymentProviderCode === 'izi_pay' && config.iziPaySandboxClientId && config.iziPaySandboxClientSecret) {
+    if (code === 'izi_pay' && config.iziPaySandboxClientId && config.iziPaySandboxClientSecret) {
       return new IziPayProviderAdapter({
         ...config,
         isProd: false,
@@ -405,9 +408,49 @@ export function getPaymentAdapterForEnvironment(environment: 'test' | 'live'): P
     }
     return new SandboxProviderAdapter();
   }
-  return config.paymentProviderCode === 'izi_pay'
+  return code === 'izi_pay'
     ? new IziPayProviderAdapter(config)
     : new HttpJsonPaymentProviderAdapter(config);
+}
+
+export function getPaymentAdapterForEnvironment(environment: 'test' | 'live'): PaymentProviderAdapter {
+  const config = getEnvConfig();
+  return createAdapterForCode(config.paymentProviderCode || 'custom_http', environment, config);
+}
+
+export function getPaymentAdapterByCode(code: string, environment: 'test' | 'live'): PaymentProviderAdapter {
+  return createAdapterForCode(code || 'custom_http', environment);
+}
+
+export function getPaymentAdaptersForEnvironment(environment: 'test' | 'live'): PaymentProviderAdapter[] {
+  const config = getEnvConfig();
+  if (environment === 'test') return [createAdapterForCode(config.paymentProviderCode || 'custom_http', 'test', config)];
+  const codes = [config.paymentProviderCode || 'custom_http', config.paymentProviderFallbackCode]
+    .filter((value, index, values) => Boolean(value) && values.indexOf(value) === index)
+    .filter((value) => value === 'izi_pay' || value === 'custom_http');
+  return (codes.length ? codes : ['custom_http']).map((code) => createAdapterForCode(code, 'live', config));
+}
+
+/** Retry on a second provider only when the first provider definitely did not
+ * create a payment (missing credentials or 401/403). Never fail over after a
+ * timeout, 5xx, rate limit, or ambiguous response. */
+export async function createPaymentWithProviderFallback(
+  input: ProviderCreatePaymentInput,
+): Promise<ProviderCreatePaymentResult> {
+  const adapters = getPaymentAdaptersForEnvironment('live');
+  let lastResult: ProviderCreatePaymentResult | undefined;
+  for (const adapter of adapters) {
+    const result = await adapter.createPayment(input);
+    lastResult = result;
+    const safeToFailover = !result.ok && result.status === 'failed' &&
+      ['PROVIDER_AUTH_REJECTED', 'PROVIDER_CREDENTIALS_MISSING', 'PROVIDER_NOT_CONFIGURED'].includes(result.failureCode || '');
+    if (!safeToFailover) return result;
+  }
+  return lastResult || {
+    ok: false, providerCode: 'none', status: 'failed', splitConfirmedByProvider: false,
+    failureCode: 'NO_PAYMENT_PROVIDER_CONFIGURED',
+    failureMessage: 'Não existe nenhum fornecedor de pagamentos configurado.',
+  };
 }
 
 export function isLivePaymentProviderConfigured(): boolean {
