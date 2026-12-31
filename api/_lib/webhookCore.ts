@@ -179,7 +179,14 @@ export function verifyAppyPayWebhook(username: string, password: string, authori
 }
 
 function webhookSuccessBody(providerCode: string, payload: Record<string, unknown>): Record<string, unknown> {
-  return providerCode === 'izi_pay' ? { ...payload, Success: true } : payload;
+  if (providerCode !== 'izi_pay') return payload;
+  const responseId = payload.Id ?? payload.paymentId ?? payload.webhookId ?? payload.transactionId ?? '';
+  return {
+    ...payload,
+    Success: true,
+    Obs: payload.duplicate ? 'Notificação já processada' : 'Notificação processada com sucesso',
+    Id: String(responseId),
+  };
 }
 
 export async function handlePaymentWebhook(
