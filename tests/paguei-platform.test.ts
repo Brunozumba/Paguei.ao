@@ -2028,8 +2028,11 @@ test('29. Minimal production config boots with only DATABASE_URL and derives sco
     'ENCRYPTION_KEY',
     'OAUTH_TOKEN_SECRET',
     'WEBHOOK_SIGNING_SECRET',
-    'MOMENU_API_KEY',
-    'MOMENU_WEBHOOK_SECRET',
+    'PAYMENT_PROVIDER_API_KEY',
+    'PAYMENT_PROVIDER_BASE_URL',
+    'PAYMENT_PROVIDER_CREATE_PATH',
+    'PAYMENT_PROVIDER_STATUS_PATH',
+    'PAYMENT_PROVIDER_WEBHOOK_SECRET',
     'RESEND_API_KEY',
     'RESEND_FROM_EMAIL',
   ];
@@ -2046,7 +2049,9 @@ test('29. Minimal production config boots with only DATABASE_URL and derives sco
     assert.ok(cfg.oauthTokenSecret.length >= 32);
     assert.ok(cfg.webhookSigningSecret.length >= 32);
     assert.notEqual(cfg.sessionSecret, cfg.apiKeyPepper);
-    assert.equal(cfg.momenuApiKey, '');
+    assert.equal(cfg.paymentProviderApiKey, '');
+    assert.equal(cfg.paymentProviderBaseUrl, '');
+    assert.equal(cfg.paymentProviderCreatePath, '');
     assert.equal(cfg.resendApiKey, '');
   } finally {
     for (const k of keys) {
