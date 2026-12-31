@@ -1,7 +1,6 @@
 import crypto from 'node:crypto';
 import {
   appendServerSystemLog,
-  getWebhookSecret,
   getWebhookSecretForProvider,
 } from './paymentCore.ts';
 import { getPgPool, isNeonConfigured } from '../../src/server/db/client.ts';
