@@ -518,3 +518,45 @@ test('IZI Pay webhook acknowledges a valid signed test event with Success true',
     }
   }
 });
+
+test('IZI Pay PPR Access-Key callback is authenticated and acknowledged with required fields', async () => {
+  const { handlePaymentWebhook, verifyIziPayAccessKey } = await import('../api/_lib/webhookCore.ts');
+  const names = ['NODE_ENV', 'PAYMENT_PROVIDER_CODE', 'IZIPAY_WEBHOOK_SECRET', 'IZIPAY_WEBHOOK_ACCESS_KEY'];
+  const previous = new Map(names.map((name) => [name, process.env[name]]));
+  try {
+    process.env.NODE_ENV = 'test';
+    process.env.PAYMENT_PROVIDER_CODE = 'izi_pay';
+    delete process.env.IZIPAY_WEBHOOK_SECRET;
+    process.env.IZIPAY_WEBHOOK_ACCESS_KEY = 'ppr-access-key-test';
+    assert.equal(verifyIziPayAccessKey('ppr-access-key-test', 'ppr-access-key-test'), true);
+    assert.equal(verifyIziPayAccessKey('wrong-key', 'ppr-access-key-test'), false);
+    const rawBody = Buffer.from(JSON.stringify({
+      test: true,
+      idTransacao: 'transaction-test',
+      refPagamento: '123456789',
+      montantePago: 2500,
+      Id: 'izi-ppr-webhook-test-001',
+    }));
+    let status = 0;
+    let responseBody: Record<string, unknown> = {};
+    const response = {
+      status(code: number) { status = code; return response; },
+      json(payload: unknown) { responseBody = payload as Record<string, unknown>; },
+    };
+    await handlePaymentWebhook({
+      method: 'POST',
+      headers: { 'Access-Key': 'ppr-access-key-test' },
+      rawBody,
+    }, response);
+    assert.equal(status, 200);
+    assert.equal(responseBody.Success, true);
+    assert.equal(responseBody.Obs, 'Notificação processada com sucesso');
+    assert.equal(responseBody.Id, 'izi-ppr-webhook-test-001');
+  } finally {
+    for (const name of names) {
+      const value = previous.get(name);
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+  }
+});
