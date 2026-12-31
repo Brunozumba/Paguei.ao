@@ -92,10 +92,6 @@ export class HttpJsonPaymentProviderAdapter implements PaymentProviderAdapter {
     this.code = config.paymentProviderCode || 'custom_http';
   }
 
-  private get configured(): boolean {
-    return Boolean(this.config.paymentProviderApiKey && this.config.paymentProviderBaseUrl && this.config.paymentProviderCreatePath);
-  }
-
   private get baseUrl(): string {
     const value = this.config.paymentProviderBaseUrl;
     const parsed = new URL(value);
@@ -241,4 +237,17 @@ export class SandboxProviderAdapter implements PaymentProviderAdapter {
 
 export function getPaymentAdapterForEnvironment(environment: 'test' | 'live'): PaymentProviderAdapter {
   return environment === 'live' ? new HttpJsonPaymentProviderAdapter() : new SandboxProviderAdapter();
+}
+
+export function isLivePaymentProviderConfigured(): boolean {
+  const config = getEnvConfig();
+  if (!config.paymentProviderApiKey || !config.paymentProviderBaseUrl || !config.paymentProviderCreatePath || !config.paymentProviderStatusPath || !config.paymentProviderWebhookSecret) {
+    return false;
+  }
+  try {
+    const url = new URL(config.paymentProviderBaseUrl);
+    return config.isProd ? url.protocol === 'https:' : ['https:', 'http:'].includes(url.protocol);
+  } catch {
+    return false;
+  }
 }
