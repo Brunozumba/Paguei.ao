@@ -1,5 +1,6 @@
 import type { ApiRequest, ApiResponse } from './paymentCore.ts';
-import { checkDatabaseHealth, getStorageMode } from '../../src/server/db/client.ts';
+import { checkDatabaseHealth } from '../../src/server/db/client.ts';
+import { getStorageMode } from '../../src/server/storage/store.ts';
 import { getApiGradePaymentConfig, probeApiGradePaymentGateway } from '../../src/server/services/apiGradePaymentClient.ts';
 
 type PaymentEnvironment = 'production' | 'test';
