@@ -180,298 +180,128 @@ export function buildPaymentPayload(req: GatewayPaymentRequest, method: 'mcx' | 
 }
 
 /**
- * Initiates a live PRODUCTION Multicaixa Express (MCX) payment via `/api/payments/mcx`.
- * Never falls back to fake/test mode.
+ * Creates payments through the authenticated Paguei core API.
+ * Merchant identity is derived from the signed-in session/API key, never from
+ * a client-supplied merchant ID. The server selects the configured provider.
  */
-export async function initiateExpressPayment(
+async function createPaymentThroughCore(
   req: GatewayPaymentRequest,
-  _gateway?: PaymentGatewayConfig,
+  method: 'mcx' | 'reference',
 ): Promise<GatewayPaymentResult> {
-  const idempotencyKey = generateIdempotencyKey('mcx');
-  const { payload, externalReference, splitCalc } = buildPaymentPayload(req, 'mcx');
+  const reference = req.externalReference || `PG-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+  const idempotencyKey = `${method}_${reference}`.replace(/[^A-Za-z0-9._-]/g, '_').slice(0, 120);
+  const methodCode = method === 'reference' ? 'bank_reference' : 'mcx_express';
+  const amountAoa = Math.round(req.amount);
+  const splitCalc = computeSplitAmounts(
+    amountAoa,
+    req.feePercent ?? 4,
+    req.merchantCustomFeePercent ?? 0,
+    req.feePayer ?? 'customer',
+  );
 
-  if (!Number.isFinite(req.amount) || Math.round(req.amount) < MIN_CHARGE_AMOUNT_AOA) {
+  if (!Number.isFinite(amountAoa) || amountAoa < MIN_CHARGE_AMOUNT_AOA) {
     return {
-      success: false,
-      mode: 'production',
-      method: 'mcx',
-      transactionId: '',
-      externalReference,
-      status: 'failed',
-      chargedAmount: splitCalc.chargedAmount,
-      systemFeeAmount: splitCalc.systemFeeAmount,
-      merchantFeeAmount: splitCalc.merchantFeeAmount,
-      merchantNetAmount: splitCalc.merchantNetAmount,
-      eventDateTime: formatEventDateTime(),
-      recordedAt: new Date().toISOString(),
-      idempotencyKey,
+      success: false, mode: 'production', method, transactionId: '', externalReference: reference,
+      status: 'failed', chargedAmount: splitCalc.chargedAmount,
+      systemFeeAmount: splitCalc.systemFeeAmount, merchantFeeAmount: splitCalc.merchantFeeAmount,
+      merchantNetAmount: splitCalc.merchantNetAmount, idempotencyKey,
       rawMessage: 'O valor mínimo obrigatório para cobrança é 2.500 Kz.',
     };
   }
 
   try {
-    const response = await fetch('/api/payments/mcx', {
+    const response = await fetch('/api/v1/payments', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
+        Accept: 'application/json',
         'Idempotency-Key': idempotencyKey,
       },
-      body: JSON.stringify(payload),
+      credentials: 'same-origin',
+      body: JSON.stringify({
+        amountAoa,
+        methodCode,
+        productName: req.productName || 'Pagamento PAGUEI!',
+        customerPhone: normalizeAngolanMsisdn(req.phoneNumber),
+        customerName: req.customerName,
+        reference,
+      }),
     });
-
-    const contentType = response.headers.get('content-type') || '';
-    if (!contentType.includes('application/json')) {
-      return {
-        success: false,
-        mode: 'production',
-        method: 'mcx',
-        transactionId: '',
-        externalReference,
-        status: 'failed',
-        chargedAmount: splitCalc.chargedAmount,
-        systemFeeAmount: splitCalc.systemFeeAmount,
-        merchantFeeAmount: splitCalc.merchantFeeAmount,
-        merchantNetAmount: splitCalc.merchantNetAmount,
-        idempotencyKey,
-        rawMessage:
-          'O serviço de pagamentos em produção requer o site publicado na Vercel com a chave de pagamentos ativa.',
-      };
-    }
-
-    const data = (await response.json()) as {
-      success?: boolean;
-      transactionId?: string;
-      id?: string;
-      invoiceUrl?: string;
-      status?: string;
-      message?: string;
-      error?: string;
-      splitBreakdown?: GatewaySplitBreakdown;
-      recordedInNeon?: boolean;
+    const body = await response.json() as {
+      ok?: boolean;
+      error?: { code?: string; message?: string };
+      data?: { payment?: Record<string, unknown> };
     };
-
-    if (response.ok && data.success !== false && data.status !== 'failed') {
-      const txId = data.transactionId || data.id || externalReference;
+    const payment = body.data?.payment;
+    if (!response.ok || !body.ok || !payment) {
       return {
-        success: true,
-        mode: 'production',
-        method: 'mcx',
-        transactionId: txId,
-        externalReference,
-        status: data.status === 'pending' ? 'pending' : data.status === 'failed' ? 'failed' : 'confirmed',
-        recordedInNeon: data.recordedInNeon,
-        chargedAmount: splitCalc.chargedAmount,
-        gatewayFeeAmount: data.splitBreakdown?.gatewayFeeAmount ?? splitCalc.gatewayFeeAmount,
-        platformFeeAmount: data.splitBreakdown?.platformFeeAmount ?? splitCalc.platformFeeAmount,
-        systemFeeAmount: data.splitBreakdown?.totalFeeAmount ?? splitCalc.systemFeeAmount,
-        merchantFeeAmount: splitCalc.merchantFeeAmount,
-        merchantNetAmount: data.splitBreakdown?.merchantDirectAmount ?? splitCalc.merchantNetAmount,
-        splitBreakdown: data.splitBreakdown,
-        invoiceUrl: data.invoiceUrl,
-        eventDateTime:
-          typeof (data as { eventDateTime?: unknown }).eventDateTime === 'string'
-            ? String((data as { eventDateTime?: unknown }).eventDateTime)
-            : formatEventDateTime(),
-        recordedAt:
-          typeof (data as { recordedAt?: unknown }).recordedAt === 'string'
-            ? String((data as { recordedAt?: unknown }).recordedAt)
-            : new Date().toISOString(),
-        idempotencyKey,
-        rawMessage:
-          data.recordedInNeon === false
-            ? `${data.message || 'Pedido enviado ao MoMenu.'} Atenção: o pedido não ficou registado na Neon. Não repitas a cobrança; contacta o suporte.`
-            : data.message ||
-              'Cobrança Multicaixa Express enviada em produção. Assim que confirmada, o ganho líquido entra direto na sua conta bancária cadastrada.',
+        success: false, mode: 'production', method, transactionId: '', externalReference: reference,
+        status: 'failed', chargedAmount: splitCalc.chargedAmount,
+        systemFeeAmount: splitCalc.systemFeeAmount, merchantFeeAmount: splitCalc.merchantFeeAmount,
+        merchantNetAmount: splitCalc.merchantNetAmount, idempotencyKey,
+        rawMessage: body.error?.message || 'Não foi possível criar o pagamento. Verifique a sessão e a configuração do fornecedor.',
       };
     }
+
+    const rawStatus = String(payment.status || 'pending').toLowerCase();
+    const status: GatewayPaymentResult['status'] = rawStatus === 'succeeded'
+      ? 'confirmed'
+      : rawStatus === 'failed'
+        ? 'failed'
+        : method === 'reference'
+          ? 'open'
+          : 'pending';
+    const providerTransactionId = String(payment.providerTransactionId || payment.id || '');
+    const entity = typeof payment.entityCode === 'string' ? payment.entityCode : undefined;
+    const referenceNumber = typeof payment.atmReferenceNumber === 'string' ? payment.atmReferenceNumber : undefined;
+    const invoiceUrl = typeof payment.invoiceUrl === 'string' ? payment.invoiceUrl : undefined;
+    const chargedAmount = Number(payment.amountAoa ?? amountAoa);
+    const systemFeeAmount = Number(payment.feeAoa ?? splitCalc.systemFeeAmount);
+    const merchantNetAmount = Number(payment.netAoa ?? splitCalc.merchantNetAmount);
+    const eventDateTime = formatEventDateTime();
+    const succeeded = status === 'confirmed';
 
     return {
-      success: false,
-      mode: 'production',
-      method: 'mcx',
-      transactionId: '',
-      externalReference,
-      status: 'failed',
-      chargedAmount: splitCalc.chargedAmount,
-      systemFeeAmount: splitCalc.systemFeeAmount,
-      merchantFeeAmount: splitCalc.merchantFeeAmount,
-      merchantNetAmount: splitCalc.merchantNetAmount,
-      eventDateTime: formatEventDateTime(),
-      recordedAt: new Date().toISOString(),
+      success: status !== 'failed', mode: 'production', method,
+      transactionId: providerTransactionId, externalReference: String(payment.reference || reference),
+      status, chargedAmount, systemFeeAmount, merchantFeeAmount: 0, merchantNetAmount,
+      invoiceUrl, entity, referenceNumber,
+      recordedInNeon: payment.environment === 'live',
+      eventDateTime,
+      recordedAt: typeof payment.createdAt === 'string' ? payment.createdAt : new Date().toISOString(),
       idempotencyKey,
-      rawMessage:
-        data.message ||
-        'Não foi possível concluir o pagamento Multicaixa Express. Verifique o número e tente novamente.',
+      rawMessage: status === 'failed'
+        ? String(payment.failureReason || 'O fornecedor recusou o pagamento.')
+        : succeeded
+          ? 'Pagamento confirmado e registado no Paguei.'
+          : method === 'reference'
+            ? 'Referência de pagamento criada. Aguarde a confirmação bancária.'
+            : 'Pedido enviado ao fornecedor. Aguarde a confirmação antes de repetir a cobrança.',
     };
   } catch {
     return {
-      success: false,
-      mode: 'production',
-      method: 'mcx',
-      transactionId: '',
-      externalReference,
-      status: 'failed',
-      chargedAmount: splitCalc.chargedAmount,
-      systemFeeAmount: splitCalc.systemFeeAmount,
-      merchantFeeAmount: splitCalc.merchantFeeAmount,
-      merchantNetAmount: splitCalc.merchantNetAmount,
-      eventDateTime: formatEventDateTime(),
-      recordedAt: new Date().toISOString(),
+      success: false, mode: 'production', method, transactionId: '', externalReference: reference,
+      status: method === 'reference' ? 'open' : 'pending',
+      chargedAmount: splitCalc.chargedAmount, systemFeeAmount: splitCalc.systemFeeAmount,
+      merchantFeeAmount: splitCalc.merchantFeeAmount, merchantNetAmount: splitCalc.merchantNetAmount,
       idempotencyKey,
-      rawMessage:
-        'Não foi possível ligar ao serviço de pagamentos em produção. Verifique a sua ligação à internet e tente novamente.',
+      rawMessage: `Não foi possível confirmar a resposta. Não repita a cobrança; consulte o estado com a mesma referência ${reference}.`,
     };
   }
 }
 
-/**
- * Generates a live PRODUCTION Angolan Bank Reference (Entidade + Referência ATM)
- * via `/api/payments/reference`. Never falls back to fake/test mode.
- */
+export async function initiateExpressPayment(
+  req: GatewayPaymentRequest,
+  _gateway?: PaymentGatewayConfig,
+): Promise<GatewayPaymentResult> {
+  return createPaymentThroughCore(req, 'mcx');
+}
+
 export async function createBankReferencePayment(
   req: GatewayPaymentRequest,
   _gateway?: PaymentGatewayConfig,
 ): Promise<GatewayPaymentResult> {
-  const idempotencyKey = generateIdempotencyKey('ref');
-  const { payload, externalReference, splitCalc } = buildPaymentPayload(req, 'reference');
-
-  if (!Number.isFinite(req.amount) || Math.round(req.amount) < MIN_CHARGE_AMOUNT_AOA) {
-    return {
-      success: false,
-      mode: 'production',
-      method: 'reference',
-      transactionId: '',
-      externalReference,
-      status: 'failed',
-      chargedAmount: splitCalc.chargedAmount,
-      systemFeeAmount: splitCalc.systemFeeAmount,
-      merchantFeeAmount: splitCalc.merchantFeeAmount,
-      merchantNetAmount: splitCalc.merchantNetAmount,
-      eventDateTime: formatEventDateTime(),
-      recordedAt: new Date().toISOString(),
-      idempotencyKey,
-      rawMessage: 'O valor mínimo obrigatório para cobrança é 2.500 Kz.',
-    };
-  }
-
-  try {
-    const response = await fetch('/api/payments/reference', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'Idempotency-Key': idempotencyKey,
-      },
-      body: JSON.stringify(payload),
-    });
-
-    const contentType = response.headers.get('content-type') || '';
-    if (!contentType.includes('application/json')) {
-      return {
-        success: false,
-        mode: 'production',
-        method: 'reference',
-        transactionId: '',
-        externalReference,
-        status: 'failed',
-        chargedAmount: splitCalc.chargedAmount,
-        systemFeeAmount: splitCalc.systemFeeAmount,
-        merchantFeeAmount: splitCalc.merchantFeeAmount,
-        merchantNetAmount: splitCalc.merchantNetAmount,
-        idempotencyKey,
-        rawMessage:
-          'A emissão de Referência Bancária em produção requer o site publicado na Vercel com a chave de pagamentos ativa.',
-      };
-    }
-
-    const data = (await response.json()) as {
-      success?: boolean;
-      transactionId?: string;
-      id?: string;
-      referenceNumber?: string;
-      reference?: string;
-      entity?: string;
-      dueDate?: string;
-      invoiceUrl?: string;
-      message?: string;
-      splitBreakdown?: GatewaySplitBreakdown;
-      recordedInNeon?: boolean;
-    };
-
-    const refNum = data.referenceNumber || data.reference || '';
-    if (response.ok && data.success !== false && refNum) {
-      return {
-        success: true,
-        mode: 'production',
-        method: 'reference',
-        transactionId: data.transactionId || data.id || externalReference,
-        externalReference,
-        status: 'open',
-        chargedAmount: splitCalc.chargedAmount,
-        gatewayFeeAmount: data.splitBreakdown?.gatewayFeeAmount ?? splitCalc.gatewayFeeAmount,
-        platformFeeAmount: data.splitBreakdown?.platformFeeAmount ?? splitCalc.platformFeeAmount,
-        systemFeeAmount: data.splitBreakdown?.totalFeeAmount ?? splitCalc.systemFeeAmount,
-        merchantFeeAmount: splitCalc.merchantFeeAmount,
-        merchantNetAmount: data.splitBreakdown?.merchantDirectAmount ?? splitCalc.merchantNetAmount,
-        splitBreakdown: data.splitBreakdown,
-        entity: data.entity || '10142',
-        referenceNumber: refNum,
-        recordedInNeon: data.recordedInNeon,
-        dueDate: data.dueDate,
-        invoiceUrl: data.invoiceUrl,
-        eventDateTime:
-          typeof (data as { eventDateTime?: unknown }).eventDateTime === 'string'
-            ? String((data as { eventDateTime?: unknown }).eventDateTime)
-            : formatEventDateTime(),
-        recordedAt:
-          typeof (data as { recordedAt?: unknown }).recordedAt === 'string'
-            ? String((data as { recordedAt?: unknown }).recordedAt)
-            : new Date().toISOString(),
-        idempotencyKey,
-        rawMessage:
-          data.recordedInNeon === false
-            ? `${data.message || 'Referência ATM emitida.'} Atenção: o pedido não ficou registado na Neon. Não repitas a cobrança; contacta o suporte.`
-            : data.message ||
-              'Referência Bancária ATM emitida em produção. Após o pagamento, o ganho líquido entra direto na conta bancária cadastrada.',
-      };
-    }
-
-    return {
-      success: false,
-      mode: 'production',
-      method: 'reference',
-      transactionId: '',
-      externalReference,
-      status: 'failed',
-      chargedAmount: splitCalc.chargedAmount,
-      systemFeeAmount: splitCalc.systemFeeAmount,
-      merchantFeeAmount: splitCalc.merchantFeeAmount,
-      merchantNetAmount: splitCalc.merchantNetAmount,
-      eventDateTime: formatEventDateTime(),
-      recordedAt: new Date().toISOString(),
-      idempotencyKey,
-      rawMessage:
-        data.message ||
-        'Não foi possível gerar a Referência Bancária neste momento. Verifique os dados e tente novamente.',
-    };
-  } catch {
-    return {
-      success: false,
-      mode: 'production',
-      method: 'reference',
-      transactionId: '',
-      externalReference,
-      status: 'failed',
-      chargedAmount: splitCalc.chargedAmount,
-      systemFeeAmount: splitCalc.systemFeeAmount,
-      merchantFeeAmount: splitCalc.merchantFeeAmount,
-      merchantNetAmount: splitCalc.merchantNetAmount,
-      eventDateTime: formatEventDateTime(),
-      recordedAt: new Date().toISOString(),
-      idempotencyKey,
-      rawMessage:
-        'Não foi possível ligar ao serviço bancário em produção. Verifique a sua ligação à internet e tente novamente.',
-    };
-  }
+  return createPaymentThroughCore(req, 'reference');
 }
 
 export interface PaymentStatusResponse {
