@@ -118,7 +118,7 @@ interface AdminDashboardProps {
   pageViews: PageViewMetrics;
   onCreateMerchant: (
     payload: Omit<AdminMerchantRecord, 'id' | 'merchantId' | 'totalVolume' | 'txCount' | 'createdAt'>,
-  ) => void;
+  ) => void | Promise<void>;
   onUpdateMerchant: (updated: AdminMerchantRecord) => void;
   onUpdateMerchantStatus: (id: string, status: MerchantAccountStatus, banReason?: string) => void;
   onDeleteMerchant: (id: string) => void;
@@ -706,29 +706,34 @@ export function AdminDashboard({
     }
   };
 
-  const handleCreateUserSubmit = (e: React.FormEvent) => {
+  const handleCreateUserSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newUserForm.businessName.trim() || !newUserForm.email.trim()) return;
-    onCreateMerchant({
-      businessName: newUserForm.businessName.trim(),
-      email: newUserForm.email.trim().toLowerCase(),
-      biNumber: newUserForm.biNumber.trim() || 'Por preencher',
-      iban: newUserForm.iban.trim() || 'Por preencher',
-      expressPhone: newUserForm.expressPhone.trim() || '923 000 000',
-      province: newUserForm.province,
-      status: newUserForm.status,
-      authorizedDomains: [],
-    });
-    setNewUserForm({
-      businessName: '',
-      email: '',
-      biNumber: '',
-      iban: '',
-      expressPhone: '',
-      province: 'Luanda',
-      status: 'Ativo',
-    });
-    setShowCreateUser(false);
+    try {
+      await onCreateMerchant({
+        businessName: newUserForm.businessName.trim(),
+        email: newUserForm.email.trim().toLowerCase(),
+        biNumber: newUserForm.biNumber.trim() || 'Por preencher',
+        iban: newUserForm.iban.trim() || 'Por preencher',
+        expressPhone: newUserForm.expressPhone.trim() || '923 000 000',
+        province: newUserForm.province,
+        status: newUserForm.status,
+        authorizedDomains: [],
+      });
+      setNewUserForm({
+        businessName: '',
+        email: '',
+        biNumber: '',
+        iban: '',
+        expressPhone: '',
+        province: 'Luanda',
+        status: 'Ativo',
+      });
+      setShowCreateUser(false);
+      onNotify('Utilizador criado', 'O registo foi confirmado pelo servidor e já está disponível na lista.', 'success');
+    } catch (err) {
+      onNotify('Não foi possível criar o utilizador', err instanceof Error ? err.message : 'Erro ao gravar o registo.', 'info');
+    }
   };
 
   const handleSaveEditUser = (e: React.FormEvent) => {
