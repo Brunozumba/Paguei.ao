@@ -7,11 +7,11 @@ Plataforma própria de pagamentos online com **backend próprio**, **Neon Postgr
 ## Arquitectura
 
 - **Frontend**: React 19 + TypeScript + Vite 8 + Tailwind CSS v4 (preservando identidade visual PAGUEI!).
-- **Backend**: API própria modular em `src/server/*`, exposta via Express (`server.ts` em desenvolvimento/Node) e **8 Vercel Serverless Functions** em `/api/*` (compatível com plano Vercel Hobby).
+- **Backend**: API própria modular em `src/server/*`, exposta pelo servidor Node/Express e pelas rotas HTTP em `/api/*`.
 - **Base de Dados**: **Neon PostgreSQL** com **Drizzle ORM** (`src/server/db/schema.ts`, 38 tabelas relacionais multitenant + migrations versionadas em `drizzle/`).
 - **Autenticação**: Sistema próprio (`scrypt`, sessões HTTP-only com rotação, proteção CSRF, verificação de e-mail, recuperação de palavra-passe e RBAC).
 - **Provisionamento Automático da API**: Ao confirmar o e-mail (`POST /api/v1/auth/verify-email`), o backend cria automaticamente o utilizador, perfil, workspace do comerciante, ambiente Sandbox, aplicação e a primeira API Key criptográfica (`pk_test_...` / `sk_test_...`, guardada apenas em hash HMAC-SHA256 com pepper e exibida uma única vez).
-- **Payment Engine**: Interface `PaymentProviderAdapter` com `SandboxProviderAdapter` e `MoMenuProviderAdapter` isolado exclusivamente no servidor.
+- **Payment Engine**: contrato único `PaymentProviderAdapter`, Sandbox interno, adaptador IZI Pay (OAuth 2.0) e adaptador HTTP JSON configurável. As credenciais ficam exclusivamente no servidor.
 
 ---
 
@@ -45,8 +45,8 @@ Copie `.env.example` para `.env` (nunca faça commit de segredos) e configure:
 
 1. **Neon PostgreSQL**: `DATABASE_URL` (pooled) e `DIRECT_URL` (direct) — veja guia em [`docs/NEON_SETUP.md`](docs/NEON_SETUP.md).
 2. **Segurança da Plataforma**: `SESSION_SECRET`, `API_KEY_PEPPER`, `WEBHOOK_ENCRYPTION_KEY`, `OAUTH_TOKEN_PEPPER`, `PAGUEI_ADMIN_BOOTSTRAP_EMAIL`.
-3. **Fornecedor de Pagamentos (Produção, apenas servidor)**: `MOMENU_API_KEY`, `MOMENU_WEBHOOK_SECRET`, `PAYMENT_WEBHOOK_SECRET`.
-4. **Deploy na Vercel**: veja guia completo em [`docs/VERCEL_DEPLOY.md`](docs/VERCEL_DEPLOY.md).
+3. **Fornecedor de Pagamentos (apenas servidor)**: consulte [`docs/PAYMENT_PROVIDERS.md`](docs/PAYMENT_PROVIDERS.md). Para IZI Pay use `PAYMENT_PROVIDER_CODE=izi_pay` e credenciais próprias de Sandbox/Produção.
+4. **Publicação**: configure as variáveis de ambiente no ambiente de execução escolhido. Nunca coloque credenciais no frontend nem no GitHub.
 5. **Auditoria e Plano de Migração Supabase → Neon**: [`docs/MIGRATION_AUDIT.md`](docs/MIGRATION_AUDIT.md).
 
 ---
