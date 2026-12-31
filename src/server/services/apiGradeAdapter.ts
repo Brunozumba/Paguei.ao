@@ -109,7 +109,7 @@ export function getApiGradeRuntimeConfig(): ApiGradeRuntimeConfig {
   if (!protocolConfirmed) missing.push('APIGRADE_PROTOCOL_CONFIRMED=true');
 
   return {
-    configured: Boolean(baseUrl && isSafePublicWebhookUrl(baseUrl) && serverSecret && process.env.APIGRADE_APP_ID?.trim()),
+    configured: Boolean(baseUrl && isSafePublicWebhookUrl(baseUrl) && serverSecret && webhookSecret),
     protocolConfirmed,
     missing,
     baseUrl,
